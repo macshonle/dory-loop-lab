@@ -129,7 +129,7 @@ The classifier could use information in the frozen state. It also had a dedicate
 
 First repeat the comparison with several new rules, label permutations and seeds. Add checkpoints at 24, 32, 40, 48 and 56. Preserve all four logits, split credit across tied maxima and check a higher-precision vocabulary projection separately. Keep the original full-vocabulary objective as the reference. Compare restricting the loss to the four answers and training a dedicated linear head alone or together with the experts. Match the same conditions with static FFN learners to test what routing contributes.
 
-A purpose-trained initializer would need to improve a fresh learner's performance on disjoint queries after updates on each task. These source adapters saw only 32 text windows, without that learning objective. The pilot leaves that hypothesis open.
+The [explicit meta-training study](META.md) tests one attention and FFN pair on new rules. A purpose-trained initializer would need to improve a fresh learner's performance on disjoint queries after updates on each task. These source adapters saw only 32 text windows, without that learning objective. The pilot leaves that hypothesis open.
 
 ## Implementation
 

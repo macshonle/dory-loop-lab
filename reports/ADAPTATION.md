@@ -48,7 +48,9 @@ Report all starting scores and absolute 16-example success. Require both a posit
 
 ## A direct test of learning to learn
 
-If ordinary transfer looks promising, train a common static adapter to optimize performance **after** the experts adapt. For each training task, take a few gradient updates on its support examples using temporary experts. Evaluate the adapted model on disjoint queries. Use that query loss to update the reusable adapter across tasks, then discard the temporary weights. At test time freeze the reusable adapter and give each unseen task the same adaptation budget as the controls.
+The [Mac meta-training study](META.md) takes the next step with one attention visit, one routed FFN and a differentiable ridge classifier. Its primary comparison tests the incremental value of experts at eight labels on new tasks.
+
+The goal is to train a common static adapter to optimize performance **after** the experts adapt. For each training task, take a few gradient updates on its support examples using temporary experts. Evaluate the adapted model on disjoint queries. Use that query loss to update the reusable adapter across tasks, then discard the temporary weights. At test time freeze the reusable adapter and give each unseen task the same adaptation budget as the controls.
 
 Compare this objective with ordinary joint training on the same available examples and with a compute-matched multitask baseline. Start with a small number of layers and one differentiable inner step. The exact gradient includes how changes in the static adapter affect expert learning. Detaching the inner step removes that dependence and should be reported as an approximation. For a hard top-two router, gradients also condition on the selected expert indices. Keep a static inner learner as a simpler reference.
 
