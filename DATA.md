@@ -1,5 +1,7 @@
 # Dory next-token data
 
+For the heterogeneous comparison, [build mix-v1](reports/MIX.md) after preparing the [pinned curve-v1 stream](reports/RTX.md). The two streams share the 65-token window format. Use all 512 validation windows on mix-v1 to obtain 128 per field.
+
 Prepare each stream once and share the exact same arrays across all arms and training seeds. Run the commands from the repository root after obtaining the checkpoint. Only its `tokenizer.json` is needed here. The [checkpoint manifest](looplab/checkpoint.json) pins the tokenizer shared by the BF16 and 6-bit Mac runs.
 
 ## Reproduce the Mac pilot

@@ -1,5 +1,7 @@
 # Dory Loop Lab
 
+**[Mac Sprint 01](reports/MAC-SPRINT-01.md)** · [Pointer depth](reports/POINTERS.md) · [Training options](reports/RECIPES.md) · [32-step controls](reports/CONTROLS.md) · [Four-source stream](reports/MIX.md)
+
 Can a token router make four passes through Dory's recurrent block more useful than a static low-rank update? This single-device PyTorch lab tests a frozen [NVIDIA Nemotron-Labs Dory 2.0 4B](https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16) with pass-specific and shared experts, plus four ways to change one feed-forward network.
 
 **[Second technical review](reports/REVIEW-02.md)** · What do fresh experts add to Dory? The review compares online and ridge classifiers, checks how much the results depend on a single synthetic task and revisits the router’s first gradients. It closes with [four questions for reviewers](reports/REVIEW-02.md#which-test-would-change-your-mind).
