@@ -1,5 +1,7 @@
 # Dory Loop Lab
 
+**[Mac Sprint 02](reports/MAC-SPRINT-02.md)** · [S0 over 512 tokens](reports/S0-DECAY.md) · [Psychoscript harness](reports/PTC.md) · [Local store and edits](reports/STORE.md)
+
 **[Mac Sprint 01](reports/MAC-SPRINT-01.md)** · [Pointer depth](reports/POINTERS.md) · [Training options](reports/RECIPES.md) · [32-step controls](reports/CONTROLS.md) · [Four-source stream](reports/MIX.md)
 
 Can a token router make four passes through Dory's recurrent block more useful than a static low-rank update? This single-device PyTorch lab tests a frozen [NVIDIA Nemotron-Labs Dory 2.0 4B](https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16) with pass-specific and shared experts, plus four ways to change one feed-forward network.

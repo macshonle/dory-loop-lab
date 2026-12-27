@@ -1,5 +1,28 @@
 # Mac Sprint 02 · S0 Decay Check, Psychoscript PTC Harness, and Local Datastore
 
+## Execution record
+
+The starting plan was `a396e0e1a9dad7a23a2c0ac6ea3754e45d3e2895`. The three implementation commits are independent checkpoints in the following order. Each report contains commands, controls and limitations.
+
+| Mission | Commit | Measured result |
+|---|---|---|
+| [S0 on longer windows and depth](S0-DECAY.md) | `cfdf70584caafda1d3d2863a32714c4f8c56b7b3` | S0 saved 0.06703 nats at positions 5–64 and 0.02203 at 257–512 relative to D-bos. No previously correct K4 pointer response was lost. |
+| [Psychoscript harness](PTC.md) | `56446dea5bc8c0faed7bb96c24a28da1a025686c` | 88/88 reference programs passed, 0/88 null controls passed. Two identical training-trace builds. |
+| [Local datastore and evidence probe](STORE.md) | `65f3ed03db2a581d71a798bc9f104d7e3415a200` | 115,512 triples, 10,142 reference chunks and records. Two byte-identical builds. Frozen Dory followed 20/20 edits when the host supplied the current value. |
+
+The only new fit on the Mac was 32 steps of S0-bos. All long training stays on the Razer. The program grader and read-only store are ready for a model-authored script baseline. For that baseline, separate retrieval misses, script failures, unnecessary writes and wrong final answers. Keep the USGS and counterfactual panels out of training and prompt selection.
+
+### Verification
+
+From the repository root, install the [pinned PTC runtime](PTC.md) first. The CPU suite passed 154 tests and skipped six optional Metal tests. All six passed in a separate MLX environment with the retained checkpoints and the GPU free.
+
+```sh
+python -B -m unittest discover -s tests -v
+DORY_TEST_METAL=1 DORY_S0_ARCHIVE=runs/sprint-03 DORY_MLX_DIR=../dory2/bf16 ../ouro/.venv/bin/python -B -m unittest tests.test_mac_history tests.test_mac_s0 tests.test_decay_mlx -v
+```
+
+## Original proposal
+
 **Strategic pivot.** Information-theoretic scaling laws (~2 bits/param for factual storage) and our Sprint 01 diagnostics point to a sharper, higher-upside thesis for Dory 2.0 4B on an **8–12 GiB** inference budget:
 
 - **Move facts to CPU + disk:** Keep encyclopedic knowledge, API manuals, and security advisories in a live-updatable local datastore rather than trying to pack trivia into 4B weights.
