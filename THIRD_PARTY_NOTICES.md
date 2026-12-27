@@ -8,6 +8,8 @@
 
 [The PyTorch backbone](looplab/backbone.py) follows the tensor layout and implementation of [NetProjects' MLX Dory 2.0](https://huggingface.co/netprojects/Nemotron-Labs-Dory2.0-4B-MLX-bf16/blob/af684721c4ab7e71eb63fb60b70146f2faae8aa5/dory2.py). Changes include a PyTorch implementation of full-sequence recurrence, weight loading, intervention hooks, activation checkpointing and a tiny synthetic configuration. The upstream code notice follows.
 
+The [MLX controls](looplab/mac_controls.py), [adapted blocks](looplab/mac_adapters.py) and [GDP prefill](looplab/mac_s0.py) also follow the above Dory implementation. They add routed and static updates, a differentiable initial state and a checkpointed backward pass.
+
 ## MIT License
 
 Copyright (c) 2026 NetProjects
