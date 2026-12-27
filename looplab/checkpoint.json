@@ -1,0 +1,38 @@
+{
+  "repo": "netprojects/Nemotron-Labs-Dory2.0-4B-MLX-bf16",
+  "revision": "af684721c4ab7e71eb63fb60b70146f2faae8aa5",
+  "files": {
+    "LICENSE": {
+      "bytes": 2619,
+      "sha256": "2ab44b68365473c112f5092211a38f231cb23e50de68b75a13369adbd76a74df"
+    },
+    "NOTICE": {
+      "bytes": 635,
+      "sha256": "3dbf659ccc62da177527b8e79bbad2ee9d31449d4a5037acfe0b70111945519b"
+    },
+    "config.json": {
+      "bytes": 2179,
+      "sha256": "8d4234897312a40b0824dda998c799007fd86e14619823be624acf6d258d1c78"
+    },
+    "model-00001-of-00002.safetensors": {
+      "bytes": 5324556552,
+      "sha256": "5520bc93eb67f944dd3dfbf325284877770e489521b31af46173ab135893c8f4"
+    },
+    "model-00002-of-00002.safetensors": {
+      "bytes": 2907939937,
+      "sha256": "2fa61b4588731215febae48786ae881bb2f2cab607bed2db47ae63df6d6644cc"
+    },
+    "model.safetensors.index.json": {
+      "bytes": 69176,
+      "sha256": "06b43a44a5186dcfb1b5482efcaf362250811906ef76c4625e92bf1c088c0a10"
+    },
+    "tokenizer.json": {
+      "bytes": 17077484,
+      "sha256": "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7"
+    },
+    "tokenizer_config.json": {
+      "bytes": 430,
+      "sha256": "ec380f0a6c0c2e294eb2435f5ec521fb2121cfc970e6ebf023d06829714a4eaa"
+    }
+  }
+}

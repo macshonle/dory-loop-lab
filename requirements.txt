@@ -1,0 +1,6 @@
+# Install PyTorch for your GPU first. See README.md.
+torch>=2.6
+numpy>=1.26
+safetensors>=0.5
+huggingface_hub>=0.28
+tokenizers==0.21.4
