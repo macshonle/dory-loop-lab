@@ -24,7 +24,7 @@ def _compile(device, name):
 def _launch(name, q, *args):
     with torch.cuda.device(q.device):
         _compile(q.device, name)(
-            grid=(q.size(2), 8, 1),
+            grid=(q.size(2), 8, q.size(0)),
             block=(32, 4, 1),
             args=[q, *args],
             stream=torch.cuda.current_stream(q.device),
@@ -33,10 +33,14 @@ def _launch(name, q, *args):
 
 class _Recurrence(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, q, k, v, decay, beta, save):
+    def forward(ctx, q, k, v, decay, beta, initial, save):
         y = q.new_empty((*q.shape[:-1], 32))
         history = q.new_empty((*y.shape, 64)) if save else q.new_empty(0)
-        _launch("gdp_forward", q, k, v, decay, beta, y, history, q.size(1), int(save))
+        ctx.has_initial = initial is not None
+        _launch(
+            "gdp_forward", q, k, v, decay, beta, initial if ctx.has_initial else q,
+            y, history, q.size(1), int(save), int(ctx.has_initial),
+        )
         if save:
             ctx.save_for_backward(q, k, v, decay, beta, history)
         return y
@@ -51,9 +55,11 @@ class _Recurrence(torch.autograd.Function):
         dv = torch.empty_like(v)
         ddecay = torch.empty_like(history)
         dbeta = torch.empty_like(v)
+        dinitial = q.new_empty((q.size(2), 32, 64)) if ctx.has_initial else None
         _launch(
             "gdp_backward", q, k, v, decay, beta, history, dy.resolve_neg().contiguous(),
-            dq, dk_write, dk_read, dv, ddecay, dbeta, q.size(1),
+            dq, dk_write, dk_read, dv, ddecay, dbeta,
+            dinitial if ctx.has_initial else q, q.size(1), int(ctx.has_initial),
         )
         # Leave the broadcast-gradient reductions to PyTorch. Combining the
         # key terms before summing across value channels changes rounding.
@@ -67,25 +73,34 @@ class _Recurrence(torch.autograd.Function):
                 [x.sum((-2, -1)) for x in ddecay.unbind(1)], 1
             ),
             dbeta.sum(-1, keepdim=True),
+            dinitial,
             None,
         )
 
 
-def recurrence(q, k, v, decay, beta):
+def recurrence(q, k, v, decay, beta, initial=None):
     """Use already scaled, expanded queries/keys and already exponentiated decay."""
     if q.ndim != 4 or not q.is_cuda:
-        raise ValueError("Expected CUDA queries [1, time, heads, 64]")
-    _, t, h, _ = q.shape
+        raise ValueError("Expected CUDA queries [batch, time, heads, 64]")
+    b, t, h, _ = q.shape
     inputs = (q, k, v, decay, beta)
-    shapes = ((1, t, h, 64), (1, t, 3, h, 64), (1, t, 3, h, 32),
-              (1, t, h), (1, t, 3, h, 1))
-    if not (1 <= t <= 64 and 1 <= h <= 96) or any(
+    shapes = ((b, t, h, 64), (b, t, 3, h, 64), (b, t, 3, h, 32),
+              (b, t, h), (b, t, 3, h, 1))
+    if initial is not None:
+        inputs += (initial,)
+        shapes += ((h, 32, 64),)
+    if not (1 <= b <= 8 and 1 <= t <= 1024 and 1 <= h <= 96) or any(
         x.shape != shape or x.device != q.device or x.dtype != torch.float32
         or x.layout != torch.strided for x, shape in zip(inputs, shapes, strict=True)
     ):
-        raise ValueError("Expected batch-one FP32 Dory GDP inputs for at most 64 tokens")
+        raise ValueError("Expected FP32 Dory GDP inputs, batch <= 8 and length <= 1024")
     save = torch.is_grad_enabled() and any(x.requires_grad for x in inputs)
-    return _Recurrence.apply(*(x.resolve_neg().contiguous() for x in inputs), save)
+    if save and (b != 1 or t > 65):
+        raise ValueError("GDP gradients require batch one and at most 65 inputs")
+    tensors = [x.resolve_neg().contiguous() for x in inputs]
+    if initial is None:
+        tensors.append(None)
+    return _Recurrence.apply(*tensors, save)
 
 
 class _CudaGDP(torch.nn.Module):
@@ -95,7 +110,7 @@ class _CudaGDP(torch.nn.Module):
         super().__init__()
         self.original = original
 
-    def forward(self, x):
+    def forward(self, x, initial=None):
         # Mirror the pre/post operations in backbone._GDP.forward. That source
         # file is hashed by existing training, QA and resume checkpoints.
         m = self.original
@@ -115,7 +130,7 @@ class _CudaGDP(torch.nn.Module):
         interval = F.softplus(m.a_proj(x).float() + m.dt_bias)
         decay = torch.exp(-m.A_log.float().exp() * interval)
         beta = m.b_proj(x).sigmoid().reshape(batch, length, 3, hv, 1).float()
-        out = recurrence(q, k, v, decay, beta).flatten(2).to(x.dtype)
+        out = recurrence(q, k, v, decay, beta, initial).flatten(2).to(x.dtype)
         gated = out.float() * F.silu(m.z_proj(x).float())
         grouped = _rms(gated.reshape(batch, length, hk, -1))
         return m.out_proj((grouped.flatten(2) * m.norm.weight).to(x.dtype))

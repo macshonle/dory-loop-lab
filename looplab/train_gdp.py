@@ -24,8 +24,10 @@ def backend():
 def check_args(args):
     if args.tiny or args.device == "cpu" or args.batch != 1 or args.data is None:
         raise ValueError("Use batch-one CUDA data with this trainer")
-    if not args.checkpoint or args.mode not in ("static", "separate", "pool", "shared"):
-        raise ValueError("Tested for checkpointed static, separate, pool and shared only")
+    if not args.checkpoint or args.mode not in (
+        "static", "separate", "pool", "shared", "pass_router", "s0"
+    ):
+        raise ValueError("Use a supported checkpointed GDP mode")
     if args.resume:
         summary = json.loads((args.out / "summary.json").read_text(encoding="utf8"))
         saved = torch.load(
@@ -61,7 +63,7 @@ def main(argv=None):
             @torch.no_grad()
             def from_folder(folder, device):
                 model = Dory.from_folder(folder, device)
-                ids = rows[:1, :-1].to(device)
+                ids = train.inputs(rows[:1], args.bos).to(device)
                 baseline = model(ids)
                 stack.enter_context(fused(model))
                 actual = model(ids)

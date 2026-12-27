@@ -15,10 +15,11 @@ from looplab.train import parse
 from looplab.train_gdp import backend, check_args
 
 
-def reference(q, k, v, decay, beta):
+def reference(q, k, v, decay, beta, initial=None):
     """Literal recurrence from _GDP.forward, before rounding back to BF16."""
     batch, length, heads, dk = q.shape
-    state = q.new_zeros((batch, heads, v.size(-1), dk))
+    state = (q.new_zeros((batch, heads, v.size(-1), dk))
+             if initial is None else initial.expand(batch, -1, -1, -1))
     outputs = []
     for t in range(length):
         state = state * decay[:, t, :, None, None]
@@ -127,7 +128,7 @@ class GDPCudaTest(unittest.TestCase):
             return torch.randn(*shape, device="cuda", generator=rng)
 
         # Revisit a shape with new data to catch stale outputs or state.
-        for t, h in ((1, 4), (7, 4), (7, 4), (8, 96), (64, 96)):
+        for t, h in ((1, 4), (7, 4), (7, 4), (8, 96), (64, 96), (65, 96)):
             with self.subTest(length=t, heads=h):
                 inputs = (
                     rand(1, t, h, 64) / 64,
@@ -139,6 +140,8 @@ class GDPCudaTest(unittest.TestCase):
                 if t == 8:
                     inputs[-1].zero_()
                     inputs[0][:, 0].fill_(-1.0)
+                if t == 65:
+                    inputs += (rand(h, 32, 64),)
                 for x in inputs:
                     x.requires_grad_()
                 dy = rand(1, t, h, 64)[..., ::2]
@@ -149,9 +152,27 @@ class GDPCudaTest(unittest.TestCase):
                 out = recurrence(*inputs)
                 self.assert_bits(y, out, "training")
                 actual = torch.autograd.grad(out, inputs, dy)
-                names = ("dq", "dk", "dv", "ddecay", "dbeta")
+                names = ("dq", "dk", "dv", "ddecay", "dbeta", "dinitial")[:len(inputs)]
                 for name, ref, got in zip(names, grads, actual, strict=True):
                     self.assert_bits(ref, got, name)
+
+    def test_long_batched_prefill_and_training_limits(self):
+        rng = torch.Generator(device="cuda").manual_seed(423)
+        def rand(*shape):
+            return torch.randn(*shape, generator=rng, device="cuda")
+
+        b, t, h = 5, 767, 4
+        inputs = (
+            rand(b, t, h, 64) / 64, rand(b, t, 3, h, 64) / 8,
+            rand(b, t, 3, h, 32), rand(b, t, h).sigmoid(),
+            rand(b, t, 3, h, 1).sigmoid(), rand(h, 32, 64).requires_grad_(),
+        )
+        with torch.no_grad():
+            self.assert_bits(reference(*inputs), recurrence(*inputs), "long prefill")
+        with self.assertRaisesRegex(ValueError, "batch one"):
+            recurrence(*inputs)
+        with self.assertRaisesRegex(ValueError, "FP32"):
+            recurrence(*inputs[:-1], inputs[-1].half())
 
     def test_checkpointed_mixer(self):
         def run(block, inputs, dy):

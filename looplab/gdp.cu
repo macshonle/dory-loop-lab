@@ -31,10 +31,19 @@ __device__ __forceinline__ void store_pair(float* a, int row, float2 z) {
 
 extern "C" __global__ void gdp_forward(
     const float* q, const float* k, const float* v, const float* decay,
-    const float* beta, float* out, float* history, int length, int save) {
+    const float* beta, const float* initial, float* out, float* history,
+    int length, int save, int use_initial) {
     const int h = blockIdx.x, d = blockIdx.y * blockDim.y + threadIdx.y;
     const int heads = gridDim.x;
-    float2 state = make_float2(0.f, 0.f);
+    // Inference can batch independent sequences. Training uses one sequence.
+    const int offset = blockIdx.z * length * heads;
+    q += offset * 64;
+    k += offset * 3 * 64;
+    v += offset * 3 * 32;
+    decay += offset;
+    beta += offset * 3;
+    out += offset * 32;
+    float2 state = use_initial ? load_pair(initial, h * 32 + d) : make_float2(0.f, 0.f);
     for (int t = 0; t < length; ++t) {
         const int i = t * heads + h;
         const int row = i * 32 + d;
@@ -56,7 +65,7 @@ extern "C" __global__ void gdp_backward(
     const float* q, const float* k, const float* v, const float* decay,
     const float* beta, const float* history, const float* dy,
     float* dq, float* dk_write, float* dk_read, float* dv,
-    float* ddecay, float* dbeta, int length) {
+    float* ddecay, float* dbeta, float* dinitial, int length, int use_initial) {
     const int h = blockIdx.x, d = blockIdx.y * blockDim.y + threadIdx.y;
     const int heads = gridDim.x;
     float2 g = make_float2(0.f, 0.f);
@@ -99,4 +108,5 @@ extern "C" __global__ void gdp_backward(
         store_pair(ddecay, row, make_float2(__fmul_rn(g.x, prev.x), __fmul_rn(g.y, prev.y)));
         g = scale(g, decay[i]);
     }
+    if (use_initial) store_pair(dinitial, h * 32 + d, g);
 }
