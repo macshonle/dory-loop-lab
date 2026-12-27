@@ -1,5 +1,7 @@
 # Can Dory learn to use four passes better?
 
+**Follow-up** · [The second review](REVIEW-02.md) reports the first gradient checks, attention controls and few-shot adaptation tests. This first proposal records the original questions and parameter budgets.
+
 **Research brief for review** · [Proposed tests](PROTOCOL.md) · [BF16 gradient check](STARTUP.md) · [Measurements](MAC.md) · [Window controls](BOUNDARY.md) · [Compute and staging](PLAN.md)
 
 A small language model can spend more time on a problem by running the same layers again. What if, on each visit, each token could also choose two small changes to those layers? Would that help the model remember more facts, execute unfamiliar combinations of tools, or make better use of extra thinking time?

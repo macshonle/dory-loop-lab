@@ -1,6 +1,6 @@
 # Can learning to adapt save labeled examples?
 
-[First transfer pilot](TRANSFER.md) · [Hypotheses](ADAPTATION.md) · [Episode generator](../looplab/meta_tasks.py) · [Task tests](../tests/test_meta_tasks.py)
+[Second technical review](REVIEW-02.md) · [First transfer pilot](TRANSFER.md) · [Hypotheses](ADAPTATION.md) · [Episode generator](../looplab/meta_tasks.py) · [Task tests](../tests/test_meta_tasks.py)
 
 Can training a reusable attention adapter specifically for adaptation make fresh routed experts and a linear classifier more accurate with eight new labels than the same classifier alone? The previous pilot used attention changes learned on text. Here the outer optimizer sees how well each temporary learner performs on queries after it adapts.
 
@@ -41,6 +41,39 @@ These are the eight-label scores underlying the averages. The last column is the
 | Repeat 3 | 59.64 | 69.01 | 65.36 | 63.28 | 65.89 | -2.08 |
 
 Each reusable adapter was meta-trained on 768 labeled records disjoint from evaluation. Any label savings on a new task depend on being able to amortize that cost. For now, keep a classifier-only inference path in comparisons, even when experts participated in training.
+
+### Post hoc sensitivity to task choice
+
+We repeated the paired averages with each family omitted in turn. The fits and evaluation records stayed fixed. Each retained family has equal weight. All entries are differences in percentage points. These checks reuse the original queries and cannot confirm transfer to a new family.
+
+| Family omitted | Change attention at 8 | Add experts at 8 | Combination at 8 vs unchanged at 16 |
+| --- | ---: | ---: | ---: |
+| None | +9.24 | −0.59 | +4.23 |
+| Color mapping | +0.87 | −0.78 | −2.00 |
+| Weight ranges | +9.38 | −0.35 | +9.72 |
+| Ranking | +15.45 | −0.43 | +3.56 |
+| Two flags | +11.28 | −0.78 | +5.64 |
+
+The first column of effects keeps ridge and changes only the attention adapter, from unchanged to jointly meta-trained. The second holds that adapter fixed and adds fresh experts. The last gives the unchanged classifier twice as many examples. Removing color mapping reverses the last comparison. Removing ranking increases the apparent benefit of meta-training. Task selection matters in both directions.
+
+### Can a classifier use the fields directly?
+
+The [literal-field control](../looplab/field_overlap.py) fits the [same centered ridge rule](../looplab/adaptation_probe.py) to one binary feature per distinct field in the labeled examples, such as `Color=gray`. The parser uses only the record line. It ignores order, repeated occurrences and unseen strings. A new label budget rebuilds the vocabulary from its own support prefix. Ties within 1e−12 of the maximum split credit equally. This control uses no language model. Run it with NumPy from the repository root.
+
+```sh
+python -m looplab.field_overlap
+python -m unittest discover -s tests -p 'test_field_overlap.py'
+```
+
+| Accuracy (%) | 4 labels | 8 labels | 16 labels | 32 labels | 64 labels |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Color mapping | 78.99 | 94.79 | 100.00 | 100.00 | 100.00 |
+| Weight ranges | 25.00 | 25.00 | 25.00 | 25.00 | 25.00 |
+| Ranking | 26.04 | 23.18 | 29.17 | 27.08 | 33.33 |
+| Two flags | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 |
+| Macro | 57.51 | 60.74 | 63.54 | 63.02 | 64.58 |
+
+At eight labels this baseline comes close to the ceiling on two families. On weight ranges the distinct numeric fields yield identical all-zero query features and exactly 25% on balanced queries. The baseline has access to field boundaries by construction. Its scores show what information the task supplies, without identifying which features Dory uses. We chose this control after examining the family results.
 
 ## First outer fit
 
@@ -127,6 +160,61 @@ The ordinary baseline has the same labeled records. A single head faces changing
 
 ## Full network learning curves and objectives
 
-A separate study keeps the [original bank](TRANSFER.md#implementation) at all 40 recurrent FFN visits. It evaluates after 0, 1, 4, 8, 16, 24, 32, 40, 48, 56 and 64 labels. For each of two evaluation seeds and four families, compare full-vocabulary loss, loss restricted to four letter tokens, a freshly initialized affine classifier alone, and the same classifier trained jointly with the experts. Run these comparisons with unchanged attention. Compare full-vocabulary training with C and D's complete frozen attention updates as well. In the head and joint conditions include centered ridge on the corresponding final frozen features as a stronger classifier-only reference. Preserve all four letter logits, split ties and reproject the same hidden state through the four vocabulary rows in FP32 as a check.
+**All 48 Mac fits completed.** These are six configurations on four families with two task instances apiece, using seeds 0 and 1 from the meta-training evaluation. The same 192 queries recur across fits and budgets. A seed changes records, label mappings and initialization together. These are exploratory comparisons with shared examples. They provide no independent replication of the smaller experiment.
 
-This track uses one AdamW step per new label and reads the final normalized state. The affine classifier has 12,292 parameters and its gradient is clipped independently from the expert bank. These learning curves answer a different question from fitting a fresh ridge head to the entire support prefix at visit 107.
+### What the learner sees
+
+Each example supplies one target letter. Every model sees the same sequence of 64 labeled examples within a task, one at a time, with a query check at each listed prefix. Evaluation records supply no updates. At each checkpoint we average the 24 query scores within an instance, then the two instances per family, then the four families equally. A correct letter tied for first among `k` answers earns `1/k`. We resample whole families together for descriptive paired ranges, using the 7th and 250th ordered differences out of all 256 draws with replacement. With four families these ranges are sensitive to task choice.
+
+All readouts use the final normalized state of the last prompt token at four passes. The [banks](TRANSFER.md#implementation) contain 80,609,280 trainable parameters at 40 visits. Each uses top-two routing among 16 rank-4 experts. The online head is an affine map from 3,072 features to four logits, with 12,292 parameters. We start with matched weights and take one AdamW step per labeled example at learning rate 0.0001, betas (0.9, 0.95), decay 0.1 and epsilon 1e−8. We clip the bank and head gradients separately at norm 1. Expert fits add 0.01 times the load-balancing loss.
+
+* **Online** trains the head alone. **Online + experts** trains the head and banks together. **Ridge** fits the entire available prefix to unchanged final BF16 features, using the [CPU rule](../looplab/adaptation_probe.py). Ridge needs at least one example. It can revisit all examples and uses a different objective.
+* **Full** and **A–D** train experts with the frozen output projection. Cross-entropy normalizes over the vocabulary or the four answer letters, respectively. Both are evaluated on the four letters. **Full + C** and **Full + D** reuse only the twelve frozen attention changes from the [text pilot](ATTENTION.md). Their experts start fresh. The remaining configurations keep attention unchanged.
+
+### Accuracy by number of labeled examples
+
+| Accuracy (%) | 0 | 1 | 4 | 8 | 16 | 24 | 32 | 40 | 48 | 56 | 64 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ridge | — | 25.00 | 48.96 | 55.73 | 60.42 | 70.83 | 77.60 | 80.73 | 81.25 | 81.25 | 80.21 |
+| Online | 25.00 | 25.00 | 25.00 | 28.13 | 27.60 | 30.21 | 32.29 | 41.67 | 42.19 | 41.15 | 48.96 |
+| Online + experts | 25.00 | 25.00 | 25.00 | 28.13 | 30.73 | 33.33 | 43.23 | 56.25 | 59.90 | 61.46 | 64.06 |
+| Full | 25.00 | 25.00 | 25.00 | 25.00 | 26.82 | 31.16 | 32.20 | 36.20 | 39.93 | 46.01 | 51.30 |
+| A–D | 25.00 | 25.00 | 25.00 | 25.00 | 25.26 | 26.30 | 32.47 | 41.32 | 43.23 | 45.05 | 49.48 |
+| Full + C | 25.00 | 25.00 | 25.00 | 25.00 | 25.52 | 31.68 | 32.29 | 34.81 | 39.58 | 46.61 | 51.30 |
+| Full + D | 25.00 | 25.00 | 25.00 | 25.00 | 26.56 | 31.77 | 31.21 | 33.51 | 38.80 | 46.35 | 50.52 |
+
+### Paired differences at 64 labels
+
+| Comparison (percentage points) | Gap | Lower 95% | Upper 95% |
+| --- | ---: | ---: | ---: |
+| Online + experts minus online | +15.10 | +1.04 | +34.90 |
+| Online + experts minus ridge | -16.15 | -35.94 | 0.00 |
+| A–D minus full | -1.82 | -10.42 | +6.77 |
+| Full + C minus full | -0.00 | -0.78 | +0.78 |
+| Full + D minus full | -0.78 | -2.34 | +0.52 |
+
+The first two comparisons use the same joint fit. The comparison against ridge also changes how the reference classifier learns. Neither comparison isolates the value of learning a router. That requires, at minimum, a direct comparison against fixed routing with identical banks and against a tuned static adapter.
+
+| At 64 (%) | Ridge | Online | Online + experts | Full | A–D | Full + C | Full + D |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Color mapping | 100.00 | 54.17 | 100.00 | 44.79 | 57.29 | 43.75 | 41.67 |
+| Weight ranges | 79.17 | 29.17 | 31.25 | 32.29 | 33.33 | 33.33 | 33.33 |
+| Ranking | 41.67 | 25.00 | 25.00 | 28.13 | 17.71 | 28.13 | 27.08 |
+| Two flags | 100.00 | 87.50 | 100.00 | 100.00 | 89.58 | 100.00 | 100.00 |
+
+Experts gave the online head a net 29 extra correct answers out of 192, with no top ties in either head. The family contributions were +22, +1, 0 and +6 in table order. The [literal-field control](#can-a-classifier-use-the-fields-directly) solved every color and flag query at this budget. Together those two families account for 28 of the 29 net additional answers. On the two remaining families combined, the difference was one answer in 96. These are post hoc breakdowns.
+
+### Ties and loss at 64 labels
+
+Four-way loss is mean negative log likelihood in nats over the answer letters. The FP32 diagnostic takes each existing hidden state and casts it and the four BF16 vocabulary rows to FP32 before multiplying. It leaves training and earlier computations unchanged. The separate online head already runs in FP32.
+
+| Readout | Loss | Accuracy (%) | Tied (%) | FP32 accuracy (%) | FP32 tied (%) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Online | 1.275 | 48.96 | 0.00 | — | — |
+| Online + experts | 0.728 | 64.06 | 0.00 | — | — |
+| Full | 1.053 | 51.30 | 15.63 | 50.00 | 0.00 |
+| A–D | 1.092 | 49.48 | 14.58 | 50.00 | 0.00 |
+| Full + C | 1.054 | 51.30 | 15.63 | 50.00 | 0.00 |
+| Full + D | 1.053 | 50.52 | 14.06 | 49.48 | 0.00 |
+
+The [review questions](REVIEW-02.md#which-test-would-change-your-mind) cover stronger controls. We have no measurements beyond 64 labels here. The program that produced the full-network fits and the per-query records remain local. The shared code reproduces the tasks, ridge rule and literal-field control.

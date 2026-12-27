@@ -2,6 +2,8 @@
 
 Can a token router make four passes through Dory's recurrent block more useful than a static low-rank update? This single-device PyTorch lab tests a frozen [NVIDIA Nemotron-Labs Dory 2.0 4B](https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16) with pass-specific and shared experts, plus four ways to change one feed-forward network.
 
+**[Second technical review](reports/REVIEW-02.md)** · What do fresh experts add to Dory? The review compares online and ridge classifiers, checks how much the results depend on a single synthetic task and revisits the router’s first gradients. It closes with [four questions for reviewers](reports/REVIEW-02.md#which-test-would-change-your-mind).
+
 **First result.** Static LoRA led the small Mac pilot on next-token loss. None of the routed updates clearly improved question answering. Most of their text gain came from the first few predictions. The useful next test measures what happens deeper into text at equal training budgets.
 
 **Follow-up on BF16.** In [eight training windows](reports/STARTUP.md), the router received a task gradient after the first update. The first prediction then contributed an unusually large part of that signal. A matched check with a beginning-of-sequence token changed the pattern. The [standalone probe](reports/STARTUP.md#replicating-the-measurement) can check a new run without changing the training code or saving a model.
