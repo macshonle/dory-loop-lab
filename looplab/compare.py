@@ -15,6 +15,7 @@ def _load(path):
     raw = json.loads((path / "summary.json").read_text(encoding="utf-8"))
     cfg = raw["config"]
     matched = {key: cfg[key] for key in MATCH}
+    matched["bos"] = cfg.get("bos", False)
     matched.update(step=raw["step"], targets=raw["targets"])
     if not cfg["data_sha256"] or not cfg["revision"]:
         raise ValueError(f"{path} has no data or model identity")
@@ -50,6 +51,7 @@ def _load(path):
             "match_rms": cfg.get("match_rms"),
             "lr": raw["trace"][-1]["lr"] if raw.get("trace") else cfg.get("initial_lr"),
             "params": raw["params"],
+            "supervised_targets": raw.get("supervised_targets", raw["targets"]),
             "targets_per_second": raw["targets_per_second"],
             "peak_bytes": raw["peak_bytes"],
         },
@@ -104,6 +106,10 @@ def compare(paths, samples=20_000, seed=421):
             )
         if row["seed"] != first["seed"]:
             result["notes"].append(f"{row['run']} uses a different training seed.")
+        if row["supervised_targets"] != first["supervised_targets"]:
+            result["notes"].append(
+                f"{row['run']} uses a different supervised target count."
+            )
         if not np.allclose(frozen, ref_frozen, atol=1e-5, rtol=1e-6):
             result["notes"].append(
                 f"{row['run']} differs in frozen row losses. Verify row order and hardware precision."
