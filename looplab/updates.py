@@ -12,6 +12,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from .backbone import _LAYOUT
+
 SITES = (16, 18, 21, 23, 25, 28, 30, 32, 35, 37)
 # Experts per bank, rank per expert. Top two, except for static.
 PILOT = {
@@ -167,6 +169,18 @@ class _Bank(nn.Module):
         return values.mean().item() if values.numel() else None
 
 
+class _Projection(nn.Module):
+    """Unscaled FP32 attention LoRA, independent of FFN rank scaling."""
+
+    def __init__(self, seed, inputs, outputs, rank):
+        super().__init__()
+        self.a = _normal(seed, inputs, inputs, rank)
+        self.b = _zero(rank, outputs)
+
+    def forward(self, x):
+        return x.float() @ self.a @ self.b
+
+
 class Update(nn.Module):
     """One of seven recurrent pilot designs or four shared single-site controls.
 
@@ -187,9 +201,12 @@ class Update(nn.Module):
         balance_mode="loss",
         rslora=False,
         bias_step=0.001,
+        shape=None,
+        attention_rank=None,
+        s0=False,
     ):
         super().__init__()
-        if mode not in MODES or min(width, hidden) < 1:
+        if mode not in (*MODES, "s0") or min(width, hidden) < 1:
             raise ValueError((mode, width, hidden))
         if rank is not None and rank < 1:
             raise ValueError("rank must be positive")
@@ -208,6 +225,41 @@ class Update(nn.Module):
             "_zero", torch.zeros((), dtype=torch.float32), persistent=False
         )
         self.reset()
+        if mode == "s0":
+            if rank is not None or rslora or balance_mode == "bias" or attention_rank:
+                raise ValueError("Standalone s0 has no FFN, attention or router")
+            s0 = True
+        if s0 or attention_rank is not None:
+            if shape is None or shape.hidden_size != width or mode in SINGLE:
+                raise ValueError("Recurrent controls need a matching Dory shape and mode")
+            if s0:
+                self.initial_states = nn.ParameterDict({
+                    f"p{p}": _zero(
+                        shape.linear_num_value_heads,
+                        shape.linear_value_head_dim,
+                        shape.linear_key_head_dim,
+                    )
+                    for p in range(15, 39) if _LAYOUT[p - 1] == "D"
+                })
+            if attention_rank is not None:
+                if attention_rank < 1:
+                    raise ValueError("attention rank must be positive")
+                q = shape.num_attention_heads * shape.head_dim
+                kv = shape.num_key_value_heads * shape.head_dim
+                dims = ((width, q), (width, kv), (width, kv), (q, width))
+                self.attention = nn.ModuleDict()
+                for p in range(15, 39):
+                    if _LAYOUT[p - 1] != "A":
+                        continue
+                    for cycle in range(1, 5):
+                        code = 1_000_000 + seed * 1000 + p * 20 + (cycle - 1) * 4
+                        self.attention[f"p{p}_pass{cycle}"] = nn.ModuleDict({
+                            name: _Projection(code + i, *dims[i], attention_rank)
+                            for i, name in enumerate("qkvo")
+                        })
+        if mode == "s0":
+            self.sites, self.rank = (), None
+            return
         if mode in SINGLE:
             if site not in (*SITES, 14, 39):
                 raise ValueError(f"P{site} is not an eligible Dory FFN")

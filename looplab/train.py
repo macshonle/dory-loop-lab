@@ -90,11 +90,14 @@ def validate(model, update, valid, batch, device, bos=False):
     x = torch.cat(pieces)
     if not torch.isfinite(x).all():
         raise FloatingPointError("Nonfinite validation loss")
-    return {
+    metrics = {
         "all": x.mean(1).tolist(),
         "first4": x[:, :4].mean(1).tolist(),
         "rest": x[:, 4:].mean(1).tolist(),
     }
+    if x.size(1) == 64:
+        metrics["last32"] = x[:, 32:].mean(1).tolist()
+    return metrics
 
 
 @torch.no_grad()
@@ -130,7 +133,7 @@ def optimizer(update, lr, ratio):
     else:
         base, output = [], []
         for name, p in update.named_parameters():
-            (output if name.split(".")[-1] in ("bu", "bd") else base).append(p)
+            (output if name.split(".")[-1] in ("bu", "bd", "b") else base).append(p)
         if not output:
             raise ValueError("--lora-plus-ratio requires LoRA factors")
         params = [{"params": base}, {"params": output, "lr": lr * ratio}]
@@ -150,7 +153,7 @@ def recipe(args):
         raise ValueError("--mask-first must be nonnegative")
     if args.mode in ("sparse", "dense") and (args.rslora or args.lora_plus_ratio != 1):
         raise ValueError("Scaling and asymmetric rates require LoRA factors")
-    if args.balance_mode == "bias" and args.mode in (*SINGLE, "static"):
+    if args.balance_mode == "bias" and args.mode in (*SINGLE, "static", "s0"):
         raise ValueError("Bias balancing requires a router")
     horizon = args.schedule_steps
     if args.schedule == "cosine":
@@ -169,6 +172,8 @@ def recipe(args):
         "balance_mode": args.balance_mode,
         "bias_step": args.bias_step,
         "rslora": args.rslora,
+        "s0": args.s0 or args.mode == "s0",
+        "attention_rank": args.attention_rank,
         "lora_plus_ratio": args.lora_plus_ratio,
     }
 
@@ -237,6 +242,9 @@ def run(args):
         balance_mode=args.balance_mode,
         bias_step=args.bias_step,
         rslora=args.rslora,
+        shape=model.shape,
+        attention_rank=args.attention_rank,
+        s0=options["s0"],
     ).to(device)
     n = sum(p.numel() for p in update.parameters())
     length = train.size(1) - 1
@@ -419,7 +427,9 @@ def parse(argv=None):
         "--device", choices=("cuda", "cpu"), help="default cuda for real weights"
     )
     parser.add_argument("--data", type=Path)
-    parser.add_argument("--mode", choices=MODES, required=True)
+    parser.add_argument("--mode", choices=(*MODES, "s0"), required=True)
+    parser.add_argument("--s0", action="store_true", help="Also learn each recurrent GDP initial state")
+    parser.add_argument("--attention-rank", type=positive, help="Per-visit Q/K/V/O rank, multiplier one")
     parser.add_argument(
         "--steps",
         type=positive,

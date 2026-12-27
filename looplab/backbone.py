@@ -78,7 +78,7 @@ class _GDP(nn.Module):
         self.conv1d = nn.Conv1d(channels, channels, 4, groups=channels, bias=False)
         self.norm = _Norm(v)  # The learned scale spans all groups.
 
-    def forward(self, x):
+    def forward(self, x, initial=None):
         batch, length, _ = x.shape
         hk, hv, dk, dv = self.hk, self.hv, self.dk, self.dv
         mixed = torch.cat((self.v_proj(x), self.k_proj(x), self.q_proj(x)), -1)
@@ -97,7 +97,10 @@ class _GDP(nn.Module):
         interval = F.softplus(self.a_proj(x).float() + self.dt_bias)
         decay = torch.exp(-self.A_log.float().exp() * interval)
         beta = self.b_proj(x).sigmoid().reshape(batch, length, 3, hv, 1).float()
-        state = x.new_zeros((batch, hv, dv, dk), dtype=torch.float32)
+        state = (
+            x.new_zeros((batch, hv, dv, dk), dtype=torch.float32)
+            if initial is None else initial.expand(batch, -1, -1, -1)
+        )
         outputs = []
         for t in range(length):
             state = state * decay[:, t, :, None, None]
@@ -123,15 +126,21 @@ class _Attention(nn.Module):
         self.v_proj = nn.Linear(w, d * shape.num_key_value_heads, bias=False)
         self.o_proj = nn.Linear(d * shape.num_attention_heads, w, bias=False)
 
-    def forward(self, x):
-        def project(layer):
-            return layer(x).unflatten(-1, (-1, self.d)).transpose(1, 2)
+    def forward(self, x, adapters=None):
+        def apply(name, layer, inputs):
+            base = layer(inputs)
+            if adapters is None:
+                return base
+            return base + adapters[name](inputs).to(base.dtype)
 
-        q = project(self.q_proj)
-        k = project(self.k_proj).repeat_interleave(self.groups, 1)
-        v = project(self.v_proj).repeat_interleave(self.groups, 1)
+        def project(name, layer):
+            return apply(name, layer, x).unflatten(-1, (-1, self.d)).transpose(1, 2)
+
+        q = project("q", self.q_proj)
+        k = project("k", self.k_proj).repeat_interleave(self.groups, 1)
+        v = project("v", self.v_proj).repeat_interleave(self.groups, 1)
         y = F.scaled_dot_product_attention(q, k, v, is_causal=True)
-        return self.o_proj(y.transpose(1, 2).flatten(2))
+        return apply("o", self.o_proj, y.transpose(1, 2).flatten(2))
 
 
 class _FFN(nn.Module):
@@ -169,6 +178,7 @@ class _Block(nn.Module):
     def __init__(self, shape, site, kind):
         super().__init__()
         self.site = site
+        self.kind = kind
         self.norm = _Norm(shape.hidden_size)
         self.mixer = {"D": _GDP, "A": _Attention, "F": _FFN}[kind](shape)
         self.editable = kind == "F" and 14 <= site <= 39
@@ -183,6 +193,10 @@ class _Block(nn.Module):
             branch = intervention(
                 self.site, cycle, z, self.mixer.up_proj, self.mixer.down_proj
             )
+        elif cycle and self.kind == "D" and getattr(intervention, "initial_states", None):
+            branch = self.mixer(z, intervention.initial_states[f"p{self.site}"])
+        elif cycle and self.kind == "A" and getattr(intervention, "attention", None):
+            branch = self.mixer(z, intervention.attention[f"p{self.site}_pass{cycle}"])
         else:
             branch = self.mixer(z)
         return x + (branch * gate if cond is not None else branch)
@@ -234,6 +248,7 @@ class Dory(nn.Module):
 
     def __init__(self, shape):
         super().__init__()
+        self.shape = shape
         self.width = w = shape.hidden_size
         self.hidden = shape.intermediate_size
         c = shape.loop_conditioning_hidden_size

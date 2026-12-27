@@ -104,6 +104,9 @@ def load_update(folder, summary, model, device):
         balance_mode=cfg.get("balance_mode", "loss"),
         bias_step=cfg.get("bias_step", 0.001),
         rslora=cfg.get("rslora", False),
+        shape=getattr(model, "shape", None),
+        s0=cfg.get("s0", False),
+        attention_rank=cfg.get("attention_rank"),
     )
     if sum(p.numel() for p in update.parameters()) != summary["params"]:
         raise ValueError("Unexpected parameter count")

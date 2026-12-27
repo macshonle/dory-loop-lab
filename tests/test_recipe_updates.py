@@ -52,9 +52,14 @@ class TestRecipeUpdates(unittest.TestCase):
         self.change(u)
         z = self.z.clone().requires_grad_()
         all_tokens = u(16, 1, z, self.up, self.down)
+        all_ids, all_weights, _ = u._routes[16, 1]
         u.reset(bos=True)
         actual = u(16, 1, z, self.up, self.down)
         self.assertTrue(torch.equal(actual, all_tokens))
+        # Same input geometry: require bit-exact dispatch after removing BOS.
+        for full, kept in zip((all_ids, all_weights), u._routes[16, 1][:2], strict=True):
+            expected = full.reshape(2, 5, 2)[:, 1:].reshape(-1, 2)
+            self.assertTrue(torch.equal(expected, kept))
         penalty, stats = u.balance(), u.stats()
         self.assertEqual(sum(stats[0]["counts"]), 16)
         grad = torch.autograd.grad(penalty, z)[0]
@@ -63,7 +68,12 @@ class TestRecipeUpdates(unittest.TestCase):
         u.reset()
         u(16, 1, z[:, 1:], self.up, self.down)
         torch.testing.assert_close(penalty, u.balance())
-        self.assertEqual(stats, u.stats())
+        # The 8-row and 10-row CPU projections can use different reduction
+        # trees. Only the two weight-derived summaries differ by an FP32 ulp.
+        sliced = u.stats()
+        for key in ("gate_max", "ess"):
+            self.assertAlmostEqual(stats[0].pop(key), sliced[0].pop(key), delta=2**-23)
+        self.assertEqual(stats, sliced)
 
     def test_bias_step_and_checkpoint(self):
         ids = torch.tensor([[1, 12, 7, 9], [1, 5, 9, 3]])
