@@ -10,6 +10,8 @@ Can a token router make four passes through Dory's recurrent block more useful t
 
 **[Fresh experts on the Mac](reports/TRANSFER.md).** Reusing either frozen attention adapter gave no accuracy advantage after 16 labeled examples. At 64 examples C's four-choice lead depended on how tied logits were resolved. A linear classifier on frozen features got 74/96 with every attention source, ahead of all three expert fits.
 
+**[Explicit meta-training](reports/META.md).** Across four starting seeds and 384 held-out records, a linear classifier on jointly meta-trained attention averaged 68.88% with eight labels. Adding fresh experts at evaluation yielded 68.29%. Unchanged attention with the classifier scored 59.64%. The gain varied by task, with a decline on ranking.
+
 **Review the study.** The [research brief](reports/REVIEW.md) explains what 631 million extra parameters could buy and where the pilot fell short. The [proposed tests](reports/PROTOCOL.md) separate factual recall, tool use and the value of extra passes. Suggestions for stronger controls, missed prior work and cheaper ways to disprove a claim are welcome.
 
 [Mac attention pilot and Razer handoff](reports/ATTENTION.md) · [Mac evidence](reports/MAC.md) · [Window controls and 64k recipe](reports/BOUNDARY.md) · [Research plan](reports/PLAN.md) · [Laptop handoff for Codex](AGENTS.md) · [Training data](DATA.md) · [Question evaluation](QA.md) · [Sources and notices](THIRD_PARTY_NOTICES.md)
