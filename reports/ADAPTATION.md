@@ -4,7 +4,7 @@
 
 **Hypothesis.** A static adapter learned across tasks could put Dory in a state where a fresh expert bank can learn an unfamiliar rule from fewer examples. We would count this as an improvement in adaptation speed. A model that starts five points ahead and stays five points ahead has shown a useful transfer benefit. Its learning rate on the new task could be unchanged.
 
-This study is proposed. The first A–D fits jointly train their active components on one text stream. They cannot establish learning to learn.
+In the [first Mac transfer pilot](TRANSFER.md), fresh routed experts with either saved attention update and the matched control all scored 25% through 16 examples. At 64, C's four-choice accuracy advantage changed sign under a second tie rule. The wider controls and explicit meta-training below are proposed. The earlier A–D fits jointly trained their active components on one text stream and cannot establish learning to learn.
 
 ## Two ways to combine the adapters
 
