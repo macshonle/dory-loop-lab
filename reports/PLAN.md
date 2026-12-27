@@ -2,6 +2,8 @@
 
 **Decision.** Does top-two routing beat a strong static update on unseen text beyond the opening, or prevent losses on actual tasks, enough to pay for its cost? A second question is whether different passes benefit from different parameters. These can disagree. The [Mac measurements](MAC.md) make static LoRA the first control. They do not settle either question.
 
+For a review of the hypotheses, start with the [research brief](REVIEW.md). The [proposed protocol](PROTOCOL.md) defines the primary 64k comparison and separate studies of knowledge, tool use and inference effort. This page covers implementation choices and resource limits.
+
 ## Compare the right things
 
 Dory has 14 input blocks, 24 recurrent blocks and 14 output blocks. Four passes execute 124 block visits. The ten recurrent feed-forward networks at P16, P18, P21, P23, P25, P28, P30, P32, P35 and P37 receive 40 visits. Never change the pretrained loop conditioner, seam, state updater or budget during a four-pass fit. K2 has different conditioning from the second visit inside K4.
@@ -41,7 +43,7 @@ For each bank count 30,720 × rank × experts plus 3,072 × experts for each rou
 | Cluster feasibility | Short single-GPU pilot, then 10M if warranted | Reproduce laptop rankings, measure optimized throughput and price. Confirm results under a matched compute budget as well as matched tokens. |
 | Large study | 100M, then consider 1B | Require a sustained advantage or a clear scaling crossover, verified data rights and filtering, and an explicit budget decision. |
 
-The thresholds are a proposed plan. No 64k, 1M or 1B dataset is bundled. Use [one saved stream](../DATA.md) for nested budgets. Compare learning rates with equal search effort. Keep documents, source proportions and train/dev assignments fixed across model seeds. At 64 targets per window and batch one, evaluate at step 1,000 and extend to 15,625. A longer window or batch change requires a fresh matched series. Preserve snapshots of the paired row scores at every comparison budget before resuming.
+The thresholds are a proposed plan. No 64k, 1M or 1B dataset is bundled. For a new run of the proposed comparison, build [the verified curve-v1 stream](BOUNDARY.md#build-the-development-stream) once. Preserve the original manifest for any existing series and keep series with different inputs separate. Compare learning rates with equal search effort. Keep documents, source proportions and train/dev assignments fixed across model seeds. At 64 targets per window and batch one, evaluate at step 1,000 and extend to 15,625. A longer window or batch change requires a fresh matched series. Preserve snapshots of the paired row scores at every comparison budget before resuming.
 
 ## Outcomes that would change the decision
 
