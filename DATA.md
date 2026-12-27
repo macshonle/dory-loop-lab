@@ -25,11 +25,11 @@ For local data, use UTF-8 JSON Lines with one document per line. Each object nee
 python -m looplab.data build --model checkpoints/dory --out data/curve --jsonl data/documents.jsonl --exclude data/benchmarks.jsonl --length 64 --train-targets 1000000 --valid-targets 8192 --seed 71
 ```
 
-For an optional public stream, install the extra dependency and use `--fineweb` in place of the local input files.
+For an optional public stream, install the extra dependency and use `--fineweb` in place of the local input files. The command below uses the 384-question [QA exclusions](QA.md). Repeat `--exclude` with any other held-out tasks. This is a candidate development stream. The pinned metadata identified 14 shards during the Mac checks. The streaming reader was tested with mocked records. No large training shards were downloaded.
 
 ```sh
 python -m pip install "datasets>=3"
-python -m looplab.data build --model checkpoints/dory --out data/web --fineweb --exclude data/benchmarks.jsonl --length 64 --train-targets 1000000 --valid-targets 8192 --seed 71
+python -m looplab.data build --model checkpoints/dory --out data/curve --fineweb --exclude data/qa/exclude.jsonl --length 64 --train-targets 1000000 --valid-targets 8192 --seed 71
 ```
 
 The [FineWeb-Edu sample-10BT snapshot](https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu/tree/87f09149ef4734204d70ed1d046ddc9ca3f2b8f9/sample/10BT) uses one reader and an approximate shuffle with a 4,096-document buffer. Streaming can fetch extra records and cache metadata. The manifest records the Hub's advertised shard hashes, library versions and actual output hashes. It only reads enough of the stream to fill both quotas. Review the [dataset card and terms](https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu) before use.

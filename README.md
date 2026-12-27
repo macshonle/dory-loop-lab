@@ -40,7 +40,7 @@ The untrained fixture retains all 52 physical sites with narrower layers. Its ou
 
 ## First GPU run
 
-The [pinned NetProjects BF16 conversion](https://huggingface.co/netprojects/Nemotron-Labs-Dory2.0-4B-MLX-bf16/tree/af684721c4ab7e71eb63fb60b70146f2faae8aa5) uses about 7.67 GiB for model tensors alone. Read the [notices](THIRD_PARTY_NOTICES.md) before downloading. The fetcher downloads eight checksum-pinned files, including the license and notices. It skips upstream Python files. No MLX installation or remote model code is required.
+The [pinned NetProjects BF16 conversion](https://huggingface.co/netprojects/Nemotron-Labs-Dory2.0-4B-MLX-bf16/tree/af684721c4ab7e71eb63fb60b70146f2faae8aa5) uses about 7.67 GiB for model tensors alone. The [training memory estimates](reports/PLAN.md#what-can-fit-on-the-laptop) put rank-4 routed banks at 8.87 GiB including the base and AdamW training tensors, before activations. Read the [notices](THIRD_PARTY_NOTICES.md) before downloading. The fetcher downloads eight checksum-pinned files, including the license and notices. It skips upstream Python files. No MLX installation or remote model code is required.
 
 ```sh
 python -m looplab.fetch

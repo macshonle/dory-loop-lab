@@ -13,6 +13,24 @@ Dory has 14 input blocks, 24 recurrent blocks and 14 output blocks. Four passes 
 
 A simple check on scale is the number of assignments per expert. If balanced, a separate 16-way top-two bank gets 256 assignments per expert at 2,048 targets, 8,000 at 64,000, and 125,000 at one million. Pooling 64 across four visits gives the same expectation. A shared 16-way bank gets four times that count. Repeated visits are correlated. Check actual usage and expert concentration across the entire stream before drawing conclusions. The reference trainer currently records detailed counts only for the last training batch of each saved endpoint.
 
+## What can fit on the laptop?
+
+[NVIDIA specifies 16 GB for the RTX 4090 Laptop GPU](https://www.nvidia.com/en-us/geforce/laptops/40-series/). Confirm the actual free memory before training. The BF16 base contains 8,232,405,632 tensor bytes. The trainer keeps FP32 updates, gradients and two FP32 AdamW moments. At steady state allow 16 bytes per trainable value **before** activations, rounded copies, optimizer workspaces, CUDA context and display use. The smaller BF16 column is the hypothetical added deployment payload alone.
+
+| Design | Trained values | BF16 addition, MiB | Base + training tensors, GiB |
+|---|---:|---:|---:|
+| One FFN, rank 128 or matched channels | 3,932,160 | 7.50 | 7.73 |
+| One FFN, both full matrices | 75,497,472 | 144.00 | 8.79 |
+| Static rank 8 per visit | 9,830,400 | 18.75 | 7.81 |
+| Shared 16 × rank 4 | 20,152,320 | 38.44 | 7.97 |
+| Separate 16 or pooled 64 × rank 4 | 80,609,280 | 153.75 | 8.87 |
+| Separate 16 or pooled 64 × rank 8 | 159,252,480 | 303.75 | 10.04 |
+| Separate 16 or pooled 64 × rank 16 | 316,538,880 | 603.75 | 12.38 |
+| Separate 16 or pooled 64 × rank 32 | 631,111,680 | 1,203.75 | 17.07 |
+| Separate 32 × rank 16 | 633,077,760 | 1,207.50 | 17.10 |
+
+For each bank count 30,720 × rank × experts plus 3,072 × experts for each router. Multiply by the number of distinct banks and routers across all ten physical FFNs as appropriate. The largest two designs alone exceed laptop capacity with this optimizer. Activation checkpointing cannot eliminate those tensors. Start with rank 4, then consider rank 8 if profiling permits. When raising per-expert rank, also raise the static control to twice that rank for the same active rank. Save the full bank experiment for a larger device or a separately validated memory-saving optimizer.
+
 ## Stages and stopping rules
 
 | Stage | Proposed spend per arm and seed | Evidence to advance |
