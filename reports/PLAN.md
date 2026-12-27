@@ -6,7 +6,7 @@ For a review of the hypotheses, start with the [research brief](REVIEW.md). The 
 
 ## Where should the experts go?
 
-**First priority on the Mac is C and D.** The [RTX pilots](RTX.md) favored static LoRA when only feed-forward networks (FFNs) changed. [MixLoRA](https://arxiv.org/html/2404.15159v3) also adapts self-attention. Does that addition help routed FFNs more than static FFNs? Train both combinations and repeat A and B as controls on the same Mac.
+**C and D were the first priority.** The [Mac comparison of A–D](ATTENTION.md) is complete. The [RTX pilots](RTX.md) favored static LoRA when only feed-forward networks (FFNs) changed. [MixLoRA](https://arxiv.org/html/2404.15159v3) also adapts self-attention. Does that addition help routed FFNs more than static FFNs? The pilot trained both combinations and repeated A and B as controls on the same Mac.
 
 In the [24 recurrent blocks](../looplab/backbone.py), ten FFNs transform individual tokens, three full-attention blocks (P20, P27, P34) read earlier tokens directly, and eleven Gated Delta Product (GDP) blocks maintain a running state. All original weights stay frozen. **Static** means each visit has one LoRA update for every token. **Routed** means tokens can select different updates. **Frozen** means no adapter there.
 

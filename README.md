@@ -6,6 +6,8 @@ Can a token router make four passes through Dory's recurrent block more useful t
 
 **Follow-up on BF16.** In [eight training windows](reports/STARTUP.md), the router received a task gradient after the first update. The first prediction then contributed an unusually large part of that signal. A matched check with a beginning-of-sequence token changed the pattern. The [standalone probe](reports/STARTUP.md#replicating-the-measurement) can check a new run without changing the training code or saving a model.
 
+**[Mac A–D pilot](reports/ATTENTION.md).** Full-attention LoRA improved both FFN designs on held-out text. Static LoRA in both components led. Neither combination improved the 384-question score. The [next transfer study](reports/ADAPTATION.md) asks whether reusing the attention component makes fresh experts easier to train.
+
 **Review the study.** The [research brief](reports/REVIEW.md) explains what 631 million extra parameters could buy and where the pilot fell short. The [proposed tests](reports/PROTOCOL.md) separate factual recall, tool use and the value of extra passes. Suggestions for stronger controls, missed prior work and cheaper ways to disprove a claim are welcome.
 
 [Mac attention pilot and Razer handoff](reports/ATTENTION.md) · [Mac evidence](reports/MAC.md) · [Window controls and 64k recipe](reports/BOUNDARY.md) · [Research plan](reports/PLAN.md) · [Laptop handoff for Codex](AGENTS.md) · [Training data](DATA.md) · [Question evaluation](QA.md) · [Sources and notices](THIRD_PARTY_NOTICES.md)

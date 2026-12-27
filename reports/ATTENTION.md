@@ -4,7 +4,7 @@
 
 ## What the Razer can use now
 
-The Mac has trained A through D to test whether adding static LoRA to full attention changes the relative performance of routed and static FFNs. The Razer can continue optimizing the GDP recurrence independently. These experiments make no changes to the reference PyTorch training path. They use the same pinned BF16 model and first 32 curve-v1 training windows. Compare effects within each platform because the numerical kernels and random generators differ.
+**All four BF16 fits, paired text evaluations and the [384-question check](#forced-choice-transfer) are complete.** Adding static attention LoRA helped routed FFNs more than static FFNs on text, but static D still had lower loss than routed C. Frozen K3 led on the questions. The Razer can continue optimizing the GDP recurrence independently. These experiments make no changes to the reference PyTorch training path. They use the same pinned BF16 model and first 32 curve-v1 training windows. Compare effects within each platform because the numerical kernels and random generators differ.
 
 For an active Windows worktree, read this branch without switching branches or merging into a performance experiment.
 
@@ -44,11 +44,29 @@ Positive differences favor the indicated gain. Brackets are paired 95% percentil
 
 The ordering persisted on targets 33–64. On the 116 interior windows alone the advantage of D over C on 5–64 was 0.01293 [0.01119, 0.01472]. The first prediction still accounted for 93.5% of B’s overall gain and 70.6% of C’s, compared with 64.6% for A and 59.4% for D. Comparing only overall loss would nearly tie C and A. BOS sensitivity here is a scoring control. These fits did not train with BOS.
 
-Adding attention also adds 1,966,080 trainable values. The comparison measures the effect of adding that package to each design. A placement claim needs a control that spends those values elsewhere. Keep D as the primary static baseline for future attention experiments. The 384-question transfer check is running separately.
+Adding attention also adds 1,966,080 trainable values. The comparison measures the effect of adding that package to each design. A placement claim needs a control that spends those values elsewhere. Keep D as the primary static baseline for future attention experiments. The question results below give a reason to keep frozen Dory in every comparison.
+
+## Forced-choice transfer
+
+We used the same [384 questions and candidate letters](../QA.md) as the Razer. Each task has 96 questions. Frozen budgets used independent native calls, all adapters ran at K=4, and the answer head scored the candidate letters in FP32. Each row below used the same length-sorted batches. The last column counts answers corrected and lost against frozen K4.
+
+| Arm | ARC-Easy | ARC-Challenge | BoolQ | PIQA | Total | Fixed / lost |
+|---|---:|---:|---:|---:|---:|---:|
+| Frozen K2 | 87 | 89 | 83 | 75 | 334 | 2 / 6 |
+| Frozen K3 | 88 | 89 | 86 | 76 | **339** | 2 / 1 |
+| Frozen K4 | 88 | 88 | 86 | 76 | 338 | — |
+| A | 88 | 86 | 86 | 76 | 336 | 0 / 2 |
+| B | 88 | 87 | 86 | 76 | 337 | 0 / 1 |
+| C | 88 | 86 | 86 | 76 | 336 | 0 / 2 |
+| D | 88 | 86 | 86 | 76 | 336 | 0 / 2 |
+
+**The text gain did not carry over to these questions.** A, C and D chose identical answer letters on every item. C and D had different candidate logits on every item. Relative to frozen K4, the three fits lost the same two ARC-Challenge items. The frozen model's margins over the runner-up were 0.0236 and 0.0197 logits. B lost only the former. These few changes are too small to establish reliable harm or a general reasoning ranking.
+
+Going from frozen K2 to K4 corrected six answers and lost two. No adapter recovered either loss. Of 332 items that both frozen budgets solved, B retained all 332 and the other three fits retained 331. This small repeated sample cannot establish a general recovery rate. The [Razer](RTX.md) had a different set of frozen scores. Keep each adapter paired with the baseline on its own platform.
 
 [The saved attention components](ADAPTATION.md#what-the-first-fits-can-tell-us) were closely aligned across the two fits. The next transfer study asks whether this helps new FFNs adapt to new tasks. The current pilot measured joint fitting only.
 
-## Initial Mac checks
+## Training checks and cost
 
 All four arms reproduced their zero-update reference logits exactly on the first training window, under both inference and differentiable recurrence. In C and D, the zero-initialized B factors for all 48 attention projections received nonzero gradients on step one. All four completed 32 updates and reproduced their end-of-fit logits after reloading the saved parameters.
 
