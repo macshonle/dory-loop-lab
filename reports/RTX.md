@@ -7,7 +7,8 @@
 * The RTX session trained with the original source at `e6fc409`. The additions at `mac/curve-v1` commit `c292847` worked unchanged. All six curve token and provenance hashes matched. The first 32 training rows include eight openings. The 64k and 1M streams are ready locally. **No 64k training has started.** The 32-step fits are a separate pilot. Keep the exact manifest with each local series.
 * The boundary effect replicated on BF16. In 116 interior windows the pool gained 1.82432 nats on prediction one, falling to 0.00857 with BOS. Static gained 0.01748 on positions 5–64 without BOS and 0.01747 with BOS. An informative Mac follow-up would hold shape and targets fixed while comparing BOS training, first-target masking and the original training loss. Keep the unchanged pilot as a control. The RTX check used reset windows and BOS. It did not test the true preceding token or a continued prefix.
 * Across all 15 fits only one distinct K2 success lost at K4 was recovered. No adapter broke a K2/K4 stable success. Three regressions are too few to choose a router. The mixed 6-bit Mac and BF16 RTX runs differ in both base precision and implementation. Pair scores within each series.
-* The reference recurrence is the first performance target. The [Megatron GDP implementation](https://github.com/NVIDIA/Megatron-LM/blob/main/megatron/core/ssm/gated_delta_product.py) offers no verified bitwise replacement here. [cuDNN's GDP engine](https://docs.nvidia.com/cudnn/operations/LinearAttention) excludes this SM89 GPU, and [FLA's chunked forward](https://github.com/fla-org/flash-linear-attention/blob/main/fla/ops/gated_delta_product/chunk_fwd.py) changes arithmetic order. A local CUDA prototype matched isolated FP32 outputs and five input gradients at the real shape. At this handoff, whole-model validation was still pending. No kernel code is included in this documentation commit. All numbers below used the original PyTorch path.
+* A [local CUDA optimization](#gdp-validation-on-the-rtx) reproduced all four 32-step FineWeb-Edu fits, including every adapter and optimizer tensor. It cut combined wall time by a factor of 6.41. These repeats check the implementation and add no independent evidence about routing. Keep the Mac reference unchanged. The CUDA source remains local to the RTX machine. All quality results below come from the original PyTorch path.
+* The later [Mac startup probe](https://github.com/macshonle/dory-loop-lab/blob/82dfffb5b9fdb4569abda437243d3d4932ec0947/reports/STARTUP.md) measures router gradients. The RTX boundary check measures losses at fixed weights. The startup probe still needs an independent RTX replication. Use the reference path for its paired histories and for BOS controls. Those require 65 input positions, beyond the 64 supported by this kernel. Keep the BOS and masking experiments separate from the original 64k screen.
 
 ## Environment and checks
 
@@ -155,7 +156,37 @@ The 64k estimate takes 1,000 warm steps plus 2.5 times the pilot's non-optimizat
 
 A separate profile measured three warmed K4 hidden-state forwards per original adapter at batch one, 64 tokens. Each output matched its uninstrumented reference exactly. Median wall times in table order were 955, 1,005, 1,130 and 1,043 ms. CUDA event spans across the 56 GDP calls summed to 887, 853, 870 and 889 ms. The 42 intervention calls including the two flanks took 23, 107, 202 and 106 ms. These include ordinary FFN work and dispatch. Stream intervals include launch gaps. This profile excludes backward and cannot separate pure kernel time from Python stalls.
 
-Keep static as the control. The routers have yet to justify scaling on later-token loss or QA retention. Before a longer screen, prioritize the sequential GDP recurrence. Validate any optimization against the reference for outputs, gradients and short BF16 fits. Test BOS training or first-target masking only in a fresh comparison. Hold out independent sources before drawing conclusions about transfer.
+Keep static as the control. The routers have yet to justify scaling on later-token loss or QA retention. Test BOS training or first-target masking only in a fresh comparison. Hold out independent sources before drawing conclusions about transfer.
+
+## GDP validation on the RTX
+
+The [Megatron training code](https://github.com/NVIDIA/Megatron-LM/blob/main/megatron/core/ssm/gated_delta_product.py) calls cuDNN or Flash Linear Attention. [cuDNN GDP](https://docs.nvidia.com/cudnn/operations/LinearAttention) requires SM100, SM103 or SM107. This laptop is SM89. [FLA GDP](https://github.com/fla-org/flash-linear-attention/blob/main/fla/ops/gated_delta_product/chunk.py) rejects FP32 queries and its [chunked forward pass](https://github.com/fla-org/flash-linear-attention/blob/main/fla/ops/gated_delta_product/chunk_fwd.py) changes arithmetic order. Neither was used for these measurements.
+
+On top of the unmodified reference at `e6fc409`, a local CUDA kernel runs each state row in one warp. It keeps the serial FP32 decay and three updates per token, matches the reduction order and disables multiply-add contraction. The backward pass recomputes the three updates from the saved state at each token. This adds runtime compilation through PyTorch's private `torch.cuda._compile_kernel` API on native Windows. The base weights remain BF16.
+
+| Mode | Steps/s | Targets/s | Wall s | Speedup with validation | GiB A / R / D | Estimated 64k minutes |
+|---|---:|---:|---:|---:|---:|---:|
+| Static | 1.876 | 120.07 | 61.9 | 9.48× | 8.31 / 8.44 / 8.71 | 10.5 |
+| Separate | .939 | 60.12 | 93.6 | 6.74× | 9.35 / 9.47 / 9.74 | 19.9 |
+| Pool | .560 | 35.85 | 132.6 | 4.78× | 9.39 / 9.47 / 9.74 | 32.8 |
+| Shared | .936 | 59.90 | 93.7 | 6.38× | 8.49 / 8.58 / 8.85 | 20.1 |
+
+Each mode used fresh output, seed 421, 32 steps, batch one, checkpointing, 64 targets per window and all 128 validation rows before and after training. Wall time fell from 2,449.1 to 381.8 seconds across the four processes. The lowest sampled free memory was 5.93 GiB. Applying the same projection as above gives about **4.2 hours for all four modes and three seeds** at 64k targets per fit, excluding QA and boundary checks. Sustained clock speeds and routing loads may change. No 64k fit was run.
+
+The isolated recurrence matched output and all five input gradients bit for bit. Three real steps per mode matched full logits, clipped gradients, adapter weights and AdamW moments bit for bit. In the 32-step fits, all saved adapter and optimizer tensors matched byte for byte. Loss traces, routing statistics and per-row validation values matched exactly. A separate two-step static fit resumed to step three also matched. These checks cover the tested environment and inputs. Repeat them after changing hardware or software. Use fresh directories for a longer matched series and keep the same backend across all arms. The trainer saves the CUDA source hashes under `hardware.gdp_cuda` and checks them on resume.
+
+These commands require the local CUDA files on the RTX machine and the reference fits from the reproduction steps below. They are included to identify the runs. The documentation commits contain no kernel code.
+
+```powershell
+$py = ".\.venv\Scripts\python.exe"
+& $py -m unittest discover -s tests -v
+& $py -m looplab.check_gdp --steps 3
+foreach ($m in "static","separate","pool","shared") {
+    $out = "runs/gdp-curve-$m-421"
+    & $py -m looplab.train_gdp --mode $m --data data/curve-v1 --steps 32 --eval-every 250 --checkpoint --seed 421 --batch 1 --out $out
+    & $py -m looplab.check_gdp --saved "runs/curve-$m-421" $out
+}
+```
 
 ## Reproduction on Windows
 
