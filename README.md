@@ -8,7 +8,7 @@ Can a token router make four passes through Dory's recurrent block more useful t
 
 **Review the study.** The [research brief](reports/REVIEW.md) explains what 631 million extra parameters could buy and where the pilot fell short. The [proposed tests](reports/PROTOCOL.md) separate factual recall, tool use and the value of extra passes. Suggestions for stronger controls, missed prior work and cheaper ways to disprove a claim are welcome.
 
-[Mac evidence](reports/MAC.md) · [Window controls and 64k recipe](reports/BOUNDARY.md) · [Research plan](reports/PLAN.md) · [Laptop handoff for Codex](AGENTS.md) · [Training data](DATA.md) · [Question evaluation](QA.md) · [Sources and notices](THIRD_PARTY_NOTICES.md)
+[Mac attention pilot and Razer handoff](reports/ATTENTION.md) · [Mac evidence](reports/MAC.md) · [Window controls and 64k recipe](reports/BOUNDARY.md) · [Research plan](reports/PLAN.md) · [Laptop handoff for Codex](AGENTS.md) · [Training data](DATA.md) · [Question evaluation](QA.md) · [Sources and notices](THIRD_PARTY_NOTICES.md)
 
 This port uses a native PyTorch forward pass with BF16 Dory weights. It supports CPU and a single CUDA device. The original Mac experiments used MLX and mostly mixed 6-bit weights. Treat new runs as a replication under changed numerics. The [RTX laptop pilot](reports/RTX.md) ran on native Windows 11 and measured how much of each gain came from the first prediction.
 

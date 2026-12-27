@@ -4,6 +4,45 @@
 
 For a review of the hypotheses, start with the [research brief](REVIEW.md). The [proposed protocol](PROTOCOL.md) defines the primary 64k comparison and separate studies of knowledge, tool use and inference effort. This page covers implementation choices and resource limits.
 
+## Where should the experts go?
+
+**First priority on the Mac is C and D.** The [RTX pilots](RTX.md) favored static LoRA when only feed-forward networks (FFNs) changed. [MixLoRA](https://arxiv.org/html/2404.15159v3) also adapts self-attention. Does that addition help routed FFNs more than static FFNs? Train both combinations and repeat A and B as controls on the same Mac.
+
+In the [24 recurrent blocks](../looplab/backbone.py), ten FFNs transform individual tokens, three full-attention blocks (P20, P27, P34) read earlier tokens directly, and eleven Gated Delta Product (GDP) blocks maintain a running state. All original weights stay frozen. **Static** means each visit has one LoRA update for every token. **Routed** means tokens can select different updates. **Frozen** means no adapter there.
+
+| Arm | FFN | Full attention | GDP | Question |
+|---|---|---|---|---|
+| A | Static | Frozen | Frozen | How well does a fixed update per visit work? |
+| B | Routed | Frozen | Frozen | Does token routing help in the FFNs alone? |
+| **C** | **Routed** | **Static** | **Frozen** | Does adapting attention help the routed FFNs? |
+| **D** | **Static** | **Static** | **Frozen** | Can static updates in both places do as well? |
+| E | Static | Routed | Frozen | Does choosing attention experts help over D? |
+| F | Routed | Routed | Frozen | Does routing both components help over C or E? |
+| G | Static | Frozen | Routed | Can specializing the recurrent memory help over A? |
+| H | Routed | Routed | Routed | Does adding GDP experts improve on F? |
+
+### Mac pilot for A through D
+
+Use BF16 Dory at four passes and independent parameters per physical site and pass. A and D use rank 8 on both FFN projections. B and C use separate banks of 16 rank-4 experts, selecting two per token. C and D add rank-8 LoRA with multiplier 1 to query, key, value and output projections on all 12 full-attention visits. Each visit adds `8 × (2 × (3072 + 3072) + 2 × (3072 + 1024))` values, for **1,966,080 extra parameters** across the model (3.75 MiB at BF16).
+
+| Arm | Trainable values including routers | Added BF16 weights |
+|---|---:|---:|
+| A | 9,830,400 | 18.75 MiB |
+| B | 80,609,280 | 153.75 MiB |
+| **C** | **82,575,360** | **157.50 MiB** |
+| **D** | **11,796,480** | **22.50 MiB** |
+
+Start with seed 421 and the same first 32 [FineWeb-Edu windows](BOUNDARY.md#build-the-development-stream) for every fit, one window per update and 64 targets per window. Keep the original training history without a beginning-of-sequence marker (BOS). Verify frozen parity at initialization. Score the same 128 development windows with all context retained. Use loss on predictions 5–64 as the primary readout. Report prediction 1, 2–4 and overall loss separately, with a matched-shape BOS sensitivity check at evaluation. The [training-history study](PROTOCOL.md#before-extending-a-recipe) remains separate.
+
+Let `L(X)` be a window's mean loss in nats per target for arm X. Adding attention saves `L(B) − L(C)` with routing and `L(A) − L(D)` without it. Subtract the second saving from the first on each window and bootstrap whole windows together across arms. A positive difference means the routed design benefited more. **C still needs to beat D directly** to favor routing at this budget. One seed and a reused validation split make this exploratory.
+
+### Next comparisons
+
+* **Placement versus size.** Compare C and D with extra FFN capacity at a similar stored budget, then repeat at equal training time. Record throughput, peak memory, dispatch costs and time per solved task. Adding the same attention weights to both arms leaves their FFN storage costs very different.
+* **E and F next.** Start with routed query and output updates and shared keys and values. Compare sparse top-two selection with a soft mixture over all experts before testing separate keys and values. [BAM](https://arxiv.org/html/2408.08274v1) motivates this comparison. Include a static query/output control and measure cache memory.
+* **G before H.** First route only the GDP output projection. Then test updates that affect what enters the state. Compare against static GDP updates at the same sites. Check causal behavior, gradients and stable long-sequence execution before combining all three expert types.
+* **Transfer.** Test whether FFN specialization helps [fact recall](PROTOCOL.md#3-can-it-acquire-knowledge-or-combine-it-better), attention specialization helps [dependent tool calls](PROTOCOL.md#4-can-a-specialist-execute-a-new-workflow), and GDP specialization helps preserve information as distractors increase. Run each candidate on all three probes to test whether any gain is specific to the proposed function.
+
 ## Compare the right things
 
 Dory has 14 input blocks, 24 recurrent blocks and 14 output blocks. Four passes execute 124 block visits. The ten recurrent feed-forward networks at P16, P18, P21, P23, P25, P28, P30, P32, P35 and P37 receive 40 visits. Never change the pretrained loop conditioner, seam, state updater or budget during a four-pass fit. K2 has different conditioning from the second visit inside K4.

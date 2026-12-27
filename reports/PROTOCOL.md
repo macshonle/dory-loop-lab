@@ -51,6 +51,8 @@ Compare jointly trained static and routed models, plus a static specialist per d
 
 ## 2. What do the experts contribute?
 
+The [A–H placement plan](PLAN.md#where-should-the-experts-go) prioritizes a four-way Mac pilot. Arms C and D add the same static LoRA to full attention, paired with routed and static FFNs respectively. A and B keep attention frozen. Compare the attention gain in each pair and C against D directly. These arm labels apply only to the placement study, separate from the 64k comparison in section 1.
+
 A result against static rank 8 alone cannot identify the cause. Change one factor at a time where possible.
 
 | Question | Comparison | Remaining limitation |
