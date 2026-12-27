@@ -299,7 +299,77 @@ def eos_ids(tokenizer):
     return ids
 
 
-def mlx_runner(path, *, eos, max_tokens=4):
+# Preserve the training provenance of the original, unmarked mac_controls fit
+# even when later experiments extend the training code.
+S0_SITES = (15, 17, 19, 22, 24, 26, 29, 31, 33, 36, 38)
+S0_SIGNATURE = {
+    "arm": "s0",
+    "count": 2_162_688,
+    "bos": False,
+    "mask": 0,
+    "steps": 32,
+    "seed": 421,
+    "K": 4,
+    "data": "ef0eb66d498bdc2e828e5e896d1baf4b9348d4175e76a86701f57de8d54cd8a9",
+    "source": {
+        "mac_s0.py": "1c0e213b3ce6b7ca315791a035764a123142c7377b4ff41b560e1db39ff21185",
+        "mac_adapters.py": "2d46189e4160ee79e3c7b223bc3697112ce5dcd361c406c7fb525e8c52464543",
+        "mac_controls.py": "f9d20294b06068630b57710ba1975da62379a23933ec1a91f0b7bee33032b969",
+    },
+}
+
+
+def load_s0(path):
+    """Check and decode the same bytes used to fingerprint the run, before MLX."""
+    from safetensors.numpy import load
+
+    path = Path(path)
+    if path.suffix != ".safetensors":
+        raise ValueError("Expected an S0 .safetensors checkpoint")
+    meta = json.loads(path.with_suffix(".json").read_bytes())
+    if meta.get("signature") != S0_SIGNATURE:
+        raise ValueError("Incompatible S0 fit signature")
+    raw = path.read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+    if meta.get("sha") != sha:
+        raise ValueError("S0 checkpoint hash mismatch")
+    states = load(raw)
+    if (
+        set(states) != {f"p{i}" for i in S0_SITES}
+        or sum(x.size for x in states.values()) != S0_SIGNATURE["count"]
+        or any(
+            x.shape != (96, 32, 64) or x.dtype != np.float32 or not np.isfinite(x).all()
+            for x in states.values()
+        )
+    ):
+        raise ValueError("Invalid S0 tensors")
+    return sha, states
+
+
+def seed_s0(net, cache, states, batch, *, broadcast_to):
+    """Seed GDP state slots once. Convolution, attention and flanks stay empty."""
+    args = net.args
+    lo = args.n_input_layers
+    sites = [
+        i
+        for i in range(lo, lo + args.n_recurrent_layers)
+        if args.layer_types[i] == "linear_attention"
+    ]
+    plan, n = net._cache_plan()
+    if len(cache) != n or set(states) != {f"p{i + 1}" for i in sites}:
+        raise ValueError("S0 sites or cache do not match this model")
+    for i in sites:
+        state = states[f"p{i + 1}"]
+        initial = broadcast_to(state, (batch, *state.shape))
+        for visit in range(args.n_recurrent_loops):
+            slot = cache[plan[i, visit]]
+            if slot[0] is not None or slot[1] is not None:
+                raise ValueError("S0 requires a fresh, distinct GDP cache per visit")
+            # MLX replaces the array in this slot with its own outgoing state.
+            slot[1] = initial
+
+
+def mlx_runner(path, *, eos, max_tokens=4, s0=None):
     if not (path / "dory2.py").is_file():
         raise FileNotFoundError(
             "MLX requires the reviewed dory2.py from the pinned BF16 model folder"
@@ -312,6 +382,10 @@ def mlx_runner(path, *, eos, max_tokens=4):
         raise ValueError("Unreviewed MLX module")
     for key in ("DORY2_LOOPS", "DORY2_KV_CACHE"):
         os.environ.pop(key, None)
+    states = None
+    if s0 is not None:
+        arrays = s0 if isinstance(s0, dict) else load_s0(s0)[1]
+        states = {name: mx.array(value) for name, value in arrays.items()}
     net, _ = load_model(path, trust_remote_code=True)
     net.eval()
     mx.set_cache_limit(192 * 1024**2)
@@ -320,6 +394,8 @@ def mlx_runner(path, *, eos, max_tokens=4):
     def run(k, seq):
         net.set_loops(k)
         cache = net.make_cache()
+        if states is not None:
+            seed_s0(net, cache, states, len(seq), broadcast_to=mx.broadcast_to)
         x = mx.array(seq)
         outputs = [[] for _ in seq]
         for i in range(max_tokens):
@@ -501,6 +577,7 @@ def read_reference(folder, spec):
         info = obj["spec"]
         if (
             info.get("updates") is not None
+            or info.get("s0") is not None
             or any(
                 info[key] != spec[key] for key in ("checkpoint", "prompts", "choices")
             )
@@ -551,6 +628,11 @@ def evaluate(args):
         ).encode()
     ).hexdigest()
     checkpoint = args.updates
+    s0 = getattr(args, "s0", None)
+    if s0 is not None and (args.backend != "mlx" or checkpoint is not None):
+        raise ValueError("--s0 requires --backend mlx without --updates")
+    if s0 is not None and args.out.resolve() == s0.parent.resolve():
+        raise ValueError("Keep pointer output separate from the S0 directory")
     if checkpoint is not None and checkpoint.is_dir():
         checkpoint = checkpoint / "last.pt"
     if checkpoint is not None and args.backend == "mlx":
@@ -571,6 +653,9 @@ def evaluate(args):
         "eos": list(eos),
         "updates": digest(checkpoint) if checkpoint else None,
     }
+    states = None
+    if s0 is not None:
+        spec["s0"], states = load_s0(s0)
     print(spec, flush=True)
     frozen, ref_spec = (
         read_reference(args.frozen, spec) if args.frozen else (None, None)
@@ -591,7 +676,7 @@ def evaluate(args):
             for offset in range(0, len(batch), args.batch):
                 if runner is None:
                     runner = (
-                        mlx_runner(args.model, eos=eos)
+                        mlx_runner(args.model, eos=eos, s0=states)
                         if args.backend == "mlx"
                         else torch_runner(args.model, args.backend, checkpoint, eos=eos)
                     )
@@ -636,6 +721,8 @@ def evaluate(args):
             "frozen_script": ref_spec["script"],
             "updates": spec["updates"],
         }
+        if s0 is not None:
+            result["reference"]["s0"] = spec["s0"]
     report = json.dumps(result, indent=2, allow_nan=False)
     (args.out / "summary.json").write_text(report + "\n")
     print(report)
@@ -873,10 +960,16 @@ def main(argv=None):
     parser.add_argument(
         "--passes", type=int, nargs="+", choices=range(1, 5), default=[1, 2, 3, 4]
     )
-    parser.add_argument(
+    adapters = parser.add_mutually_exclusive_group()
+    adapters.add_argument(
         "--updates",
         type=Path,
         help="PyTorch train.py last.pt with adjacent summary.json",
+    )
+    adapters.add_argument(
+        "--s0",
+        type=Path,
+        help="MLX mac_controls s0.safetensors with adjacent s0.json",
     )
     parser.add_argument(
         "--frozen", type=Path, help="reference folder with frozen k2.json and k4.json"
@@ -899,11 +992,13 @@ def main(argv=None):
     if args.batch < 1 or len(set(args.passes)) != len(args.passes):
         parser.error("need a positive batch size and unique pass budgets")
     if (args.analyze or args.parity or args.parity_report) and (
-        args.updates or args.frozen or args.passes != [1, 2, 3, 4]
+        args.updates or args.s0 or args.frozen or args.passes != [1, 2, 3, 4]
     ):
         parser.error(
-            "use --updates, --frozen or --passes with the main evaluation only"
+            "use --updates, --s0, --frozen or --passes with the main evaluation only"
         )
+    if args.s0 and args.backend != "mlx":
+        parser.error("--s0 requires --backend mlx")
     if args.analyze:
         analyze(args.out)
     elif args.parity:
