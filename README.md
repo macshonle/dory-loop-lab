@@ -1,10 +1,26 @@
 # Dory Loop Lab
 
+**[Mac Sprint 01](reports/MAC-SPRINT-01.md)** · [Pointer depth](reports/POINTERS.md) · [Training options](reports/RECIPES.md) · [32-step controls](reports/CONTROLS.md) · [Four-source stream](reports/MIX.md)
+
 Can a token router make four passes through Dory's recurrent block more useful than a static low-rank update? This single-device PyTorch lab tests a frozen [NVIDIA Nemotron-Labs Dory 2.0 4B](https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16) with pass-specific and shared experts, plus four ways to change one feed-forward network.
+
+**[Second technical review](reports/REVIEW-02.md)** · What do fresh experts add to Dory? The review compares online and ridge classifiers, checks how much the results depend on a single synthetic task and revisits the router’s first gradients. It closes with [four questions for reviewers](reports/REVIEW-02.md#which-test-would-change-your-mind).
+
+**[External feedback](reports/EXTERNAL-REVIEW-02.md)** · The independent review covers controls, literature and the PyTorch implementation. The [team response](reports/RESPONSE-02.md) checks the ridge residuals, conditioning costs and published depth baseline.
 
 **First result.** Static LoRA led the small Mac pilot on next-token loss. None of the routed updates clearly improved question answering. Most of their text gain came from the first few predictions. The useful next test measures what happens deeper into text at equal training budgets.
 
-[Mac evidence](reports/MAC.md) · [Research plan](reports/PLAN.md) · [Laptop handoff for Codex](AGENTS.md) · [Training data](DATA.md) · [Question evaluation](QA.md) · [Sources and notices](THIRD_PARTY_NOTICES.md)
+**Follow-up on BF16.** In [eight training windows](reports/STARTUP.md), the router received a task gradient after the first update. The first prediction then contributed an unusually large part of that signal. A matched check with a beginning-of-sequence token changed the pattern. The [standalone probe](reports/STARTUP.md#replicating-the-measurement) can check a new run without changing the training code or saving a model.
+
+**[Mac A–D pilot](reports/ATTENTION.md).** Full-attention LoRA improved both FFN designs on held-out text. Static LoRA in both components led. Neither combination improved the 384-question score.
+
+**[Fresh experts on the Mac](reports/TRANSFER.md).** Reusing either frozen attention adapter gave no accuracy advantage after 16 labeled examples. At 64 examples C's four-choice lead depended on how tied logits were resolved. A linear classifier on frozen features got 74/96 with every attention source, ahead of all three expert fits.
+
+**[Explicit meta-training](reports/META.md).** Across four starting seeds and 384 held-out records, a linear classifier on jointly meta-trained attention averaged 68.88% with eight labels. Adding fresh experts at evaluation yielded 68.29%. Unchanged attention with the classifier scored 59.64%. The gain varied by task, with a decline on ranking.
+
+**Review the study.** The [research brief](reports/REVIEW.md) explains what 631 million extra parameters could buy and where the pilot fell short. The [proposed tests](reports/PROTOCOL.md) separate factual recall, tool use and the value of extra passes. Suggestions for stronger controls, missed prior work and cheaper ways to disprove a claim are welcome.
+
+[Mac attention pilot and Razer handoff](reports/ATTENTION.md) · [Mac evidence](reports/MAC.md) · [Window controls and 64k recipe](reports/BOUNDARY.md) · [Research plan](reports/PLAN.md) · [Laptop handoff for Codex](AGENTS.md) · [Training data](DATA.md) · [Question evaluation](QA.md) · [Sources and notices](THIRD_PARTY_NOTICES.md)
 
 This port uses a native PyTorch forward pass with BF16 Dory weights. It supports CPU and a single CUDA device. The original Mac experiments used MLX and mostly mixed 6-bit weights. Treat new runs as a replication under changed numerics. The [RTX laptop pilot](reports/RTX.md) ran on native Windows 11 and measured how much of each gain came from the first prediction.
 

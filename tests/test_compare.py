@@ -51,6 +51,18 @@ class TestCompare(unittest.TestCase):
     def save(path, data):
         (path / "summary.json").write_text(json.dumps(data), encoding="utf-8")
 
+    def test_history_and_supervision(self):
+        other = summary("pool")
+        other["config"]["bos"] = True
+        self.save(self.paths[1], other)
+        with self.assertRaisesRegex(ValueError, "bos"):
+            compare(self.paths)
+        other["config"].update(bos=False, mask_first=4)
+        other["supervised_targets"] = 24
+        self.save(self.paths[1], other)
+        result = compare(self.paths, samples=5)
+        self.assertTrue(any("supervised" in note for note in result["notes"]))
+
     def test_paired_intervals_across_windows(self):
         report = compare(self.paths, samples=100)
         self.assertTrue(report["exploratory"])
