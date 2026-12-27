@@ -1,5 +1,7 @@
 # How to choose a Dory experiment worth scaling
 
+**After Review 02.** The [external review](EXTERNAL-REVIEW-02.md) and [team response](RESPONSE-02.md) outline the proposed training-history and static controls before a larger comparison. The pilot recipes below remain the historical references.
+
 **Decision.** Does top-two routing beat a strong static update on unseen text beyond the opening, or prevent losses on actual tasks, enough to pay for its cost? A second question is whether different passes benefit from different parameters. These can disagree. The [Mac measurements](MAC.md) make static LoRA the first control. They do not settle either question.
 
 For a review of the hypotheses, start with the [research brief](REVIEW.md). The [proposed protocol](PROTOCOL.md) defines the primary 64k comparison and separate studies of knowledge, tool use and inference effort. This page covers implementation choices and resource limits.
