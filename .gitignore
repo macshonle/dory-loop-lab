@@ -36,3 +36,5 @@ cache/
 node_modules/
 !looplab/ptc/package.json
 !looplab/ptc/package-lock.json
+*.sqlite*
+*.db
