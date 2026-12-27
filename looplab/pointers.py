@@ -337,7 +337,18 @@ def mlx_runner(path, *, eos, max_tokens=4):
     return run
 
 
-def torch_runner(path, device, updates=None, *, eos, max_tokens=4):
+def _fused_spec():
+    """Identify the optional numerical path in saved runs and parity panels."""
+    return {
+        "implementation": "serial-fp32-nvrtc",
+        "source": {
+            name: digest(Path(__file__).with_name(name))
+            for name in ("gdp.cu", "gdp_cuda.py", "backbone.py", "updates.py", "qa.py")
+        },
+    }
+
+
+def torch_runner(path, device, updates=None, *, eos, max_tokens=4, fused=False):
     """Use the QA loader for a train.py last.pt. A null model path is CPU test-only."""
     import torch
 
@@ -345,6 +356,8 @@ def torch_runner(path, device, updates=None, *, eos, max_tokens=4):
 
     if type(max_tokens) is not int or max_tokens < 1:
         raise ValueError("max_tokens must be a positive integer")
+    if fused and torch.device(device).type != "cuda":
+        raise ValueError("--fused requires CUDA")
     tiny = path is None
     if tiny and torch.device(device).type != "cpu":
         raise ValueError("Tiny fixtures require CPU")
@@ -362,8 +375,7 @@ def torch_runner(path, device, updates=None, *, eos, max_tokens=4):
     if updates is not None:
         update = load_update(checkpoint.parent, summary, net, device)
 
-    @torch.inference_mode()
-    def run(k, seq):
+    def decode(k, seq):
         outputs = [[] for _ in seq]
         x = torch.tensor(seq, device=device)
         for i in range(max_tokens):
@@ -383,6 +395,16 @@ def torch_runner(path, device, updates=None, *, eos, max_tokens=4):
             x = torch.cat((x, ids[:, None]), dim=1)
         return logits, outputs
 
+    @torch.inference_mode()
+    def run(k, seq):
+        if not fused:
+            return decode(k, seq)
+        from .gdp_cuda import fused as fused_gdp
+
+        # Restore the original mixers even on a failed decode.
+        with fused_gdp(net):
+            return decode(k, seq)
+
     return run
 
 
@@ -393,10 +415,29 @@ def collect(outputs, ids, eos):
     return all(tokens[-1] in eos for tokens in outputs)
 
 
-def parity(model, backend, out):
+def parity(model, backend, out, *, fused=False):
     """Ten length-matched prompts. Run backends separately to bound peak memory."""
     from tokenizers import Tokenizer
 
+    if fused and backend != "cuda":
+        raise ValueError("--fused requires CUDA")
+    dest = out / f"parity-{backend}.json"
+    # Preserve the same per-item JSON as the reference for direct comparison.
+    # The sidecar marks a separate fused output directory.
+    sidecar = out / f"parity-{backend}-spec.json"
+    if fused:
+        spec = {
+            "backend": backend,
+            "checkpoint": SPEC["revision"],
+            "script": digest(__file__),
+            "gdp_cuda": _fused_spec(),
+        }
+        if (sidecar.exists() and json.loads(sidecar.read_bytes()) != spec) or (
+            dest.exists() and not sidecar.exists()
+        ):
+            raise ValueError("Use a separate --out directory for fused parity")
+    elif sidecar.exists():
+        raise ValueError("Use a separate --out directory for reference parity")
     verify(model)
     tokenizer = Tokenizer.from_file(str(model / "tokenizer.json"))
     pairs, mapping = encode(tokenizer)
@@ -404,9 +445,11 @@ def parity(model, backend, out):
     run = (
         mlx_runner(model, eos=eos, max_tokens=1)
         if backend == "mlx"
-        else torch_runner(model, backend, eos=eos, max_tokens=1)
+        else torch_runner(model, backend, eos=eos, max_tokens=1, fused=fused)
     )
     out.mkdir(parents=True, exist_ok=True)
+    if fused:
+        sidecar.write_text(json.dumps(spec, indent=2) + "\n", encoding="utf8")
     choice_ids = [i for c in LABELS for i in mapping[c]]
     rows = {}
     for k in (1, 4):
@@ -431,7 +474,6 @@ def parity(model, backend, out):
                     "raw": z[choice_ids].tolist(),
                     "letters": letter,
                 }
-            dest = out / f"parity-{backend}.json"
             tmp = dest.with_suffix(".tmp")
             tmp.write_text(json.dumps(rows, allow_nan=False))
             tmp.replace(dest)
@@ -501,6 +543,7 @@ def read_reference(folder, spec):
         info = obj["spec"]
         if (
             info.get("updates") is not None
+            or info.get("gdp_cuda") != spec.get("gdp_cuda")
             or any(
                 info[key] != spec[key] for key in ("checkpoint", "prompts", "choices")
             )
@@ -538,6 +581,9 @@ def saved_part(path, spec, pairs, k):
 def evaluate(args):
     from tokenizers import Tokenizer
 
+    fused = getattr(args, "fused", False)
+    if fused and (args.backend != "cuda" or not 1 <= args.batch <= 8):
+        raise ValueError("--fused requires CUDA and a batch size from 1 to 8")
     verify(args.model)
     tokenizer = Tokenizer.from_file(str(args.model / "tokenizer.json"))
     eos = eos_ids(tokenizer)
@@ -571,6 +617,8 @@ def evaluate(args):
         "eos": list(eos),
         "updates": digest(checkpoint) if checkpoint else None,
     }
+    if fused:
+        spec["gdp_cuda"] = _fused_spec()
     print(spec, flush=True)
     frozen, ref_spec = (
         read_reference(args.frozen, spec) if args.frozen else (None, None)
@@ -593,7 +641,9 @@ def evaluate(args):
                     runner = (
                         mlx_runner(args.model, eos=eos)
                         if args.backend == "mlx"
-                        else torch_runner(args.model, args.backend, checkpoint, eos=eos)
+                        else torch_runner(
+                            args.model, args.backend, checkpoint, eos=eos, fused=fused
+                        )
                     )
                 chunk = batch[offset : offset + args.batch]
                 z, output = runner(k, [seq for _, seq in chunk])
@@ -868,6 +918,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", type=Path, default=DEFAULT)
     parser.add_argument("--backend", choices=["mlx", "cpu", "cuda"], default="cuda")
+    parser.add_argument(
+        "--fused", action="store_true",
+        help="Use the fused CUDA GDP kernel for inference (batch up to 8)",
+    )
     parser.add_argument("--batch", type=int, default=2)
     parser.add_argument("--out", type=Path, default=Path("runs/pointers"))
     parser.add_argument(
@@ -896,6 +950,8 @@ def main(argv=None):
         help="compare the saved PyTorch and MLX results",
     )
     args = parser.parse_args(argv)
+    if args.fused and (args.backend != "cuda" or args.analyze or args.parity_report):
+        parser.error("--fused applies only to CUDA inference and --parity")
     if args.batch < 1 or len(set(args.passes)) != len(args.passes):
         parser.error("need a positive batch size and unique pass budgets")
     if (args.analyze or args.parity or args.parity_report) and (
@@ -907,7 +963,7 @@ def main(argv=None):
     if args.analyze:
         analyze(args.out)
     elif args.parity:
-        parity(args.model, args.backend, args.out)
+        parity(args.model, args.backend, args.out, fused=args.fused)
     elif args.parity_report:
         print(json.dumps(parity_summary(args.out, args.backend), indent=2))
     else:
