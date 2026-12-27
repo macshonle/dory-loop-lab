@@ -1,6 +1,6 @@
 # Can Dory learn to use four passes better?
 
-**Research brief for review** · [Proposed tests](PROTOCOL.md) · [Measurements](MAC.md) · [Window controls](BOUNDARY.md) · [Compute and staging](PLAN.md)
+**Research brief for review** · [Proposed tests](PROTOCOL.md) · [BF16 gradient check](STARTUP.md) · [Measurements](MAC.md) · [Window controls](BOUNDARY.md) · [Compute and staging](PLAN.md)
 
 A small language model can spend more time on a problem by running the same layers again. What if, on each visit, each token could also choose two small changes to those layers? Would that help the model remember more facts, execute unfamiliar combinations of tools, or make better use of extra thinking time?
 
@@ -55,7 +55,12 @@ Data may constrain the experiment first. With balanced top-two routing, a given 
 | [Mac training](MAC.md) | Mean next-token loss in nats fell from 2.310 frozen to 2.231 static, 2.273 separate and 2.271 pooled. Lower is better. | Mixed 6-bit backbone, one seed, 2,048 training targets from Cosmopedia openings, 20 validation documents. |
 | [Matched restarts](BOUNDARY.md) | On 48 other documents the first prediction accounted for 98.2% of the pooled gain and 65.5% of the static gain over frozen Dory across 32 targets after reset. On the remaining 31, changes were −0.0012 nats pooled and −0.0298 static. | Post hoc. An unrelated preceding token also reduced the effect. Context and position changed together. This does not explain the original 20-document result by itself. |
 | [Answer letters](MAC.md#four-passes-and-a-fixed-bank-at-each-visit) | Frozen Dory at K=1 through K=4 scored 314, 332, 340 and 339 of 384. From K2 to K4 eight answers improved and one broke. No adapter repaired that one loss. | One eligible regression leaves the rescue rate highly uncertain. The [four-task test](../QA.md) omits generated reasoning. |
+| [BF16 gradient check](STARTUP.md) | On steps 2–8, the first target produced a larger task gradient on the routers than the other 63 combined. Adding BOS reduced this effect in seven matched probes at fixed weights. | The effect differed across parameter groups. Short, exploratory Mac check on training rows with separate banks. No comparison of completed fits. |
 | [Portable study](BOUNDARY.md#build-the-development-stream) | BF16 training machinery checked on CPU. A reproducible 64k-to-1M development stream is available. | This branch reports no laptop training scores. The precision, kernels and input distribution change. Compare methods within each run series. |
+
+### What changed after review
+
+A single stream of educational text may give little reason for experts to specialize. We will keep that comparison interpretable by separating it from a [proposed test mixing prose, math, code and tool use](PROTOCOL.md#independent-mixed-task-screen). The latter can proceed even if the static update wins on prose. Before scaling a fit, we would compare training with different starts to each window and check what the router learns with and without the balancing loss.
 
 ## What would count as progress?
 

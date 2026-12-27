@@ -4,6 +4,8 @@ Can a token router make four passes through Dory's recurrent block more useful t
 
 **First result.** Static LoRA led the small Mac pilot on next-token loss. None of the routed updates clearly improved question answering. Most of their text gain came from the first few predictions. The useful next test measures what happens deeper into text at equal training budgets.
 
+**Follow-up on BF16.** In [eight training windows](reports/STARTUP.md), the router received a task gradient after the first update. The first prediction then contributed an unusually large part of that signal. A matched check with a beginning-of-sequence token changed the pattern. The [standalone probe](reports/STARTUP.md#replicating-the-measurement) can check a new run without changing the training code or saving a model.
+
 **Review the study.** The [research brief](reports/REVIEW.md) explains what 631 million extra parameters could buy and where the pilot fell short. The [proposed tests](reports/PROTOCOL.md) separate factual recall, tool use and the value of extra passes. Suggestions for stronger controls, missed prior work and cheaper ways to disprove a claim are welcome.
 
 [Mac evidence](reports/MAC.md) · [Window controls and 64k recipe](reports/BOUNDARY.md) · [Research plan](reports/PLAN.md) · [Laptop handoff for Codex](AGENTS.md) · [Training data](DATA.md) · [Question evaluation](QA.md) · [Sources and notices](THIRD_PARTY_NOTICES.md)
