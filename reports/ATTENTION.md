@@ -1,10 +1,10 @@
 # Mac attention pilot and Razer handoff
 
-[Eight designs and priorities](PLAN.md#where-should-the-experts-go) · [BF16 startup gradients](STARTUP.md) · [Razer reference](RTX.md) · [Training controls](PROTOCOL.md#before-extending-a-recipe)
+[Eight designs and priorities](PLAN.md#where-should-the-experts-go) · [BF16 startup gradients](STARTUP.md) · [Razer reference](RTX.md) · [Training controls](PROTOCOL.md#before-extending-a-recipe) · [Learning to learn](ADAPTATION.md)
 
 ## What the Razer can use now
 
-The Mac is testing whether adding static LoRA to full attention changes the relative performance of routed and static FFNs. The Razer can continue optimizing the GDP recurrence independently. These experiments make no changes to the reference PyTorch training path. They use the same pinned BF16 model and first 32 curve-v1 training windows. Compare effects within each platform because the numerical kernels and random generators differ.
+The Mac has trained A through D to test whether adding static LoRA to full attention changes the relative performance of routed and static FFNs. The Razer can continue optimizing the GDP recurrence independently. These experiments make no changes to the reference PyTorch training path. They use the same pinned BF16 model and first 32 curve-v1 training windows. Compare effects within each platform because the numerical kernels and random generators differ.
 
 For an active Windows worktree, read this branch without switching branches or merging into a performance experiment.
 
@@ -17,9 +17,15 @@ git show origin/mac/curve-v1:reports/PLAN.md
 
 If the recurrence changes, check full-model outputs, gradients and a short fit against the reference. Include the [startup diagnostic](STARTUP.md#replicating-the-measurement) if useful. Verify the size of the first prediction's gradient on routers separately from the rest of the trainable tensors. Measure the weighted balancing gradient separately from next-token loss.
 
+## Initial C versus D results
+
+On predictions 5–64 of 128 matched windows, the model with static updates in both components (D) beat the model with routed FFNs and static attention (C) on 120 windows. Frozen loss was 3.15029 nats per target. C reduced it by 0.01478 and D by 0.02780. D led by 0.01302 nats. With BOS at scoring, D led by 0.01430 on average and won 123 windows. This is a comparison of two complete designs at the same number of training targets. The paired control comparisons and downstream QA results will follow.
+
+[The saved attention components](ADAPTATION.md#what-the-first-fits-can-tell-us) were closely aligned across the two fits. The next transfer study asks whether this helps new FFNs adapt to new tasks. The current pilot measured joint fitting only.
+
 ## Initial Mac checks
 
-C and D are first in the queue. Both reproduced their zero-update reference logits exactly on the first training window, under both inference and differentiable recurrence. All 48 new attention output factors received nonzero gradients in each fit on step one. C and D each finished 32 steps and reproduced their end-of-fit logits after reload. Training took 73.1 s for C and 51.0 s for D, with measured MLX peaks of 10.58 and 9.47 GiB. Matched A and B controls, validation under two histories and forced-choice transfer are next. These checks establish that the interventions run. A quality comparison is pending.
+All four arms reproduced their zero-update reference logits exactly on the first training window, under both inference and differentiable recurrence. In C and D, the zero-initialized B factors for all 48 attention projections received nonzero gradients on step one. All four completed 32 updates and reproduced their end-of-fit logits after reloading the saved parameters.
 
 ## Design
 
