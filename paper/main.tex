@@ -1,0 +1,787 @@
+% Build with latexmk -pdf main.tex or tectonic main.tex.
+% Lines beginning with "% evidence:" bind the following measurements to Git reports.
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage{lmodern}
+\fi
+\usepackage{amsmath,amssymb,graphicx,booktabs,microtype,xcolor}
+\usepackage[authoryear,round]{natbib}
+\usepackage{hyperref}
+\definecolor{ink}{HTML}{152F45}
+\definecolor{teal}{HTML}{07665E}
+\definecolor{pending}{HTML}{953C11}
+\hypersetup{colorlinks=true,linkcolor=ink,citecolor=teal,urlcolor=teal,
+ pdftitle={Orthogonal State-and-Weight Adaptation and Symbolic Offloading for Looped Hybrid Language Models},
+ pdfauthor={Author information pending}}
+\urlstyle{same}
+\newcommand{\todo}[1]{{\color{pending}\textbf{TODO}\enspace #1}}
+\newcommand{\sinit}{\ensuremath{S_0}}
+\newcommand{\sbos}{\ensuremath{S_0}\textsc{-bos}}
+\newcommand{\dbos}{D\textsc{-bos}}
+\newcommand{\joint}{\ensuremath{S_0+\mathrm{D}}}
+\newcommand{\prouter}{\texttt{pass\_router}}
+\newcommand{\us}{\ensuremath{\mu\mathrm{s}}}
+\newcommand{\digest}[1]{{\ttfamily\scriptsize #1}}
+\newcommand{\panelcaption}[1]{\caption{\small #1}}
+\newcommand{\probelabel}[1]{\par\smallskip\noindent\textbf{#1}\enspace}
+\setlength{\parindent}{1.1em}
+\setlength{\parskip}{1.5pt}
+\setlength{\textfloatsep}{12pt plus 2pt minus 2pt}
+\setlength{\intextsep}{11pt plus 2pt minus 2pt}
+\setlength{\bibsep}{4pt plus 1pt}
+\setlength{\emergencystretch}{1.5em}
+\renewcommand{\arraystretch}{1.09}
+\raggedbottom
+
+\begin{document}
+\noindent{\small\sffamily\color{teal} DORY LOOP LAB \hfill RESEARCH PREPRINT \enspace / \enspace FIRST DRAFT}\par
+\vspace{-3pt}\noindent{\color{ink}\rule{\linewidth}{1.05pt}}\par
+\begin{center}
+{\LARGE\bfseries\color{ink}
+Orthogonal State-and-Weight Adaptation and\\[3pt]
+Symbolic Offloading for Looped Hybrid\\[3pt]
+Language Models\par}
+\vspace{10pt}
+{\normalsize\itshape Author names and affiliations pending}
+\end{center}
+\vspace{2pt}
+% evidence: REVIEW CONTROLS S0-DECAY STORE PTC-BASELINE LOGIC-PTC LOGIC-INVARIANT PTC-PACK
+\begin{abstract}
+\noindent
+A small language model can follow evidence it fails to retrieve and return
+a correct answer from a faulty program. We study these distinctions in Dory
+2.0 4B, a hybrid model that repeats a block of recurrent, attention and
+feed-forward layers. After 32 updates, a learned recurrent initialization
+outperformed a static low-rank adapter trained with a beginning-of-sequence
+marker. On 32 development documents, the reduction in negative log likelihood
+fell from 0.06703 nats per prediction at positions 5--64 to 0.02203 at
+positions 257--512. Separately, the frozen model followed
+20/20 edited facts when supplied with evidence, but switched correctly
+on only 2/20 when it had to program the lookup. On dependency graphs,
+direct answers scored 21/80 and programs with preloaded facts and a
+fixed-point engine scored 65/80. Requiring joins to query from the original
+root and pass under both result orderings reduced the program score
+to 52/80. We release a builder
+for execution-verified demonstrations. Whether joint state and weight
+adaptation improves autonomous tool use remains open.
+\end{abstract}
+
+\section{Introduction}
+Consider an assistant asked to open a ticket. The first write times out.
+The right next action depends on a fact outside the model. Did the host
+commit the write? A more accurate language model might still retry a
+successful write. A perfect database might still go unused. Even a correct
+final message can conceal a duplicate transaction.
+
+This example suggests a division of labor. Let an updateable store supply
+facts, a small rule engine compute consequences, and the language model
+choose a procedure and interpret the results. A looped backbone offers a
+particularly useful test. Its shared weights keep storage fixed as the
+inference budget changes, while its recurrent state offers an adaptation
+target distinct from those weights. We use \emph{orthogonal} in this
+architectural sense. The two interventions address disjoint variables.
+Their effects can interact throughout a forward pass.
+
+We ask how long a learned initialization helps, which operations still fail
+when a model can call a store, and what a successful program actually proves.
+We measure the first question on text and lookup chains. The remaining
+experiments use frozen weights and fresh execution environments. This
+separation matters because an improvement in language modeling does not
+establish a gain in tool use. Section~\ref{sec:pack} specifies a direct
+transfer test and the data needed to run it. Our longer-term hypothesis is
+that a semi-parametric system can learn reusable procedures while allowing
+its evidence to change without refitting the backbone.
+
+\clearpage
+\section{Architecture and experimental design}
+\label{sec:setup}
+% evidence: REVIEW PLAN CONTROLS RESPONSE-02 S0-DECAY POINTERS MAC-SPRINT-03
+\probelabel{Two kinds of recurrence.}
+We use the BF16 release of NVIDIA Nemotron-Labs Dory 2.0 4B
+\citep{dory2,doryarch,dorymlx}. The model stores 52 physical blocks.
+Numbering them from one, a forward pass follows
+\[
+ \underbrace{\mathrm{P}1\text{--}14}_{\text{input}}
+ \ \longrightarrow\
+ \underbrace{(\mathrm{P}15\text{--}38)^{\times K}}_{\text{shared across depth}}
+ \ \longrightarrow\
+ \underbrace{\mathrm{P}39\text{--}52}_{\text{output}},
+ \qquad K\in\{1,2,3,4\}.
+\]
+The repeated region contains ten feed-forward networks (FFNs), three
+full-attention blocks at P20, P27 and P34, and eleven Gated DeltaProduct
+(GDP) blocks. Repetition in depth revisits the same physical site.
+Recurrence in time updates a running matrix as the site consumes tokens.
+A GDP state at a recurrent site has shape \(96\times32\times64\). Distinct
+visits have distinct caches even when they share the same initial value.
+
+Each \(K\) starts a fresh execution. The budget code depends on \(K/4\)
+and progress depends on the visit relative to \(K\). Reading out the
+second visit inside a four-pass execution would therefore answer a different
+question. We use K2 and K4 as shorthand for the independently conditioned
+configurations. Frozen program generation is greedy in MLX. We keep
+comparisons within a numerical backend.
+
+\subsection{A depth instrument with separate scoring rules}
+We use the query-first pointer protocol of \citet{reversal}, whose Dory
+results concern Dory 1.0 \citep{dory1}. Each question precedes a sequence of
+bijective 20-row tables. Two solved demonstrations use five-row tables.
+The second demonstration places its query last, following the released
+generator. The same examples serve every item at a given depth.
+Table~\ref{tab:pointer} distinguishes forced choice from unconstrained
+greedy generation on Dory 2.0.
+
+\begin{table}[!ht]
+\centering\small
+\begin{tabular*}{0.94\linewidth}{@{\extracolsep{\fill}}llrrrrr@{}}
+\toprule
+Hops & Scoring & K1 & K2 & K3 & K4 & K2 to K4 wins / losses\\
+\midrule
+3 & Forced    & 8 & 22 & 38 & 48 & 26 / 0\\
+3 & Generated & 7 & 23 & 36 & 48 & 25 / 0\\
+4 & Forced    & 8 & 7 & 15 & 18 & 12 / 1\\
+4 & Generated & 9 & 7 & 13 & 19 & 13 / 1\\
+\bottomrule
+\end{tabular*}
+\panelcaption{Frozen pointer answers correct out of 50 per depth. A win corrects
+an error on the same item. A loss breaks a previously correct answer.}
+\label{tab:pointer}
+\end{table}
+
+The forced score \(s(a)\) is the log-sum-exp of the logits for letter \(a\)
+with and without a leading space. For gold letter \(g\) we use
+\(m=s(g)-\max_{a\ne g}s(a)\). The shared log normalizer cancels. The
+generated score uses the parsed letter, with a four-token cap. All frozen
+answers parsed. The original run stored winners without full logits, so it
+supports paired flips but cannot supply historical continuous margins.
+
+\probelabel{Scope of inference.}
+The panels are development instruments. We pair questions or windows across
+conditions. Shared demonstrations, repeated subjects and paired timeout
+worlds make independent-trial error bars inappropriate for the program
+scores. We instead report the observed counts and describe the resampling
+unit wherever we report an interval.
+
+\clearpage
+\section{Learning an initial state or changing a projection}
+\label{sec:state}
+% evidence: CONTROLS S0-DECAY RESPONSE-02 PLAN MAC-SPRINT-02 REVIEW
+For each recurrent GDP site \(\ell\), learn an initially zero tensor
+\(S_0^{(\ell)}\) and seed every independent visit with that tensor. In
+schematic form, for visit \(v\), token \(t\) and a frozen transition \(F_\ell\),
+\[
+ H^{(\ell,v)}_0=S_0^{(\ell)},\qquad
+ H^{(\ell,v)}_t=F_\ell(H^{(\ell,v)}_{t-1},x_t^{(\ell,v)}).
+\]
+Here \(x_t^{(\ell,v)}\) includes the effects of earlier computations.
+Generation continues from the updated cache. Only the initial matrix changes,
+and the convolution state starts empty. Sharing across visits yields
+2,162,688 trainable scalars. Loading them replaces zero initialization
+without adding per-token matrix operations. State loading still costs
+memory traffic.
+
+\probelabel{Weight controls.}
+For a static LoRA update, the effective projection at a visit is
+\(W+\Delta W_v\), with \(\Delta W_v=B_v A_v\) absorbing the scaling
+constant. D adapts both FFN projections and the query, key, value and
+output projections of attention at rank 8. C fits attention updates at
+the same sites and selects two of 16 rank-4 FFN experts per token from
+a separate bank at each visit.
+The router normalizes the two selected scores by softmax and combines
+expert outputs. The dense base remains active. C and D have different
+stored capacity. An additional FFN-only control matches D's parameter
+count using rank 9 at four sites and rank 10 at six.
+
+\begin{table}[!ht]
+\centering\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+Intervention & Trainable scalars & Position 1 & 5--64 & 33--64\\
+\midrule
+Frozen & --- & 13.39030 & 3.15029 & 2.88622\\
+Native gate & 1,579,008 & 11.47896 & 3.14396 & 2.88027\\
+C, routed FFN + attention & 82,575,360 & 11.14488 & 3.13551 & 2.87355\\
+FFN only, matched to D & 11,796,480 & 11.07973 & 3.12718 & 2.86460\\
+D, static FFN + attention & 11,796,480 & 10.84422 & 3.12249 & 2.86139\\
+\sinit, initial state & 2,162,688 & 8.70829 & \textbf{3.05051} & \textbf{2.80287}\\
+\bottomrule
+\end{tabular*}
+\panelcaption{Unmarked training and evaluation, K4. Lower negative log likelihood
+(NLL) in nats per prediction is better. The last column is a subset of 5--64.
+The gate control fits existing parameters.}
+\label{tab:controls}
+\end{table}
+
+\probelabel{Short-window diagnostic.}
+All fits use the same first 32 windows of FineWeb-Edu in \texttt{curve-v1},
+one per step, for 2,048 targets at seed 421. AdamW uses a constant rate
+of 0.0001, FP32 trainable variables and optimizer state, and a BF16
+backbone. Evaluation pairs 128 distinct development documents.
+The large change on the first prediction in Table~\ref{tab:controls}
+motivates a separate later-position comparison.
+
+At positions 5--64, \sinit{} saves 0.07198 nats relative to D
+(paired 95\% interval [0.06439, 0.07987]). At 33--64 it saves
+0.05852 [0.04876, 0.06918]. D improves over matched FFN-only placement
+by 0.00469 [0.00349, 0.00588] at 5--64. Moving capacity to attention
+also changes FFN ranks and initial factors. That comparison holds the
+number of trainable scalars fixed, while the comparison with C changes
+both capacity and routing.
+
+\subsection{Does an initialization survive the beginning of a sequence?}
+% evidence: S0-DECAY CONTROLS POINTERS
+We evaluated nested 256- and 512-target windows from 32 sufficiently long
+development documents. Each model receives a beginning-of-sequence (BOS)
+marker. We discard its logit and score identical shifted targets. The
+suffix \textsc{-bos} denotes \emph{training} with that marker. Thus the
+comparison against \dbos{} holds evaluation history fixed and includes
+both training histories for the state adapter.
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=.99\linewidth]{figures/decay.pdf}
+\panelcaption{NLL savings relative to \dbos{} on the 512-target panel. Positive
+values favor state tuning. Paired 95\% intervals resample documents.
+Positions are grouped into bands of unequal length.}
+\label{fig:decay}
+\end{figure}
+
+For \sinit{}, the advantage falls from 0.06703 to 0.02203 nats, a paired
+drop of 0.04500 [0.03194, 0.05715]. It changes little between the last
+two bands (Figure~\ref{fig:decay}). In the last band, \sinit{} also saves
+0.04096 nats relative to frozen. The signed final-band difference
+\(\mathrm{NLL}(\text{\sbos})-\mathrm{NLL}(\sinit)\) is
+\(-0.00016\) [\(-0.00140,+0.00096\)]. The observed plateau measures
+the downstream predictive effect of a different initialization. Both
+attention caches and later visits can transmit that difference, so this
+contrast cannot identify a GDP decay constant.
+
+Both text experiments use 20,000 paired percentile resamples at seed 421.
+The intervals condition on the fitted checkpoints and reused documents.
+They omit training variability and are unadjusted for multiple comparisons.
+The long panel is length-selected, and its two lengths share prefixes.
+
+\probelabel{Retention on lookup chains.}
+We evaluated only the original \sinit{} fit on the pointer panel, with the
+original unmarked prompts. At K4 it retained every previously correct
+answer under both scoring rules. Four-hop forced accuracy went from
+18/50 to 19/50 and generated accuracy from 19/50 to 20/50. At K2 it lost
+one three-hop generated answer. Within the adapted model, the mean
+K4-minus-K2 margin change was \(+4.0000\) nats [3.5075, 4.4625] at
+three hops and \(+0.8175\) [0.4875, 1.1675] at four. These intervals
+resample items separately by hop count. The four-hop mean margin was
+still negative at K4 (\(-0.3300\)). These within-model depth effects
+cannot establish a benefit of adapting the model over leaving it frozen.
+
+\subsection{A longer routing experiment and the case for a schedule control}
+\label{sec:routing}
+% evidence: RAZER-UPDATE-02 PLAN REVIEW CONTROLS RESPONSE-02 MIX
+The earlier CUDA screen changes the FFNs alone. Its static reference
+therefore differs from D, which also adapts attention. Static assigns
+one low-rank update to each visit. Shared reuses a bank of 16 rank-4
+experts and one router at each physical FFN. The \prouter{} variant
+retains the bank but gives each pass its own router. Every routed token
+uses two experts. These experiments used unmarked windows, a constant
+learning rate of 0.0001 and seeds 421, 422 and 423. We compare arms
+within this series to avoid conflating architecture and numerical backend.
+
+\begin{table}[!ht]
+\centering\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+FFN update & 48k & 64k & 64k minus static [95\% interval]\\
+\midrule
+Static & 2.961691 & 2.966224 & Reference\\
+Shared & 2.962985 & 2.964110 & \(-0.002114\) [\(-0.006080,+0.001852\)]\\
+\prouter & 2.962013 & 2.962788 & \(-0.003437\) [\(-0.006874,-0.000040\)]\\
+\bottomrule
+\end{tabular*}
+\panelcaption{Mean K4 validation NLL on predictions 5--64 at two training
+budgets on \texttt{curve-v1}. The contrasts use unrounded paired losses.
+The bootstrap resamples 128 windows after averaging the matched seeds
+within each window.}
+\label{tab:razer}
+\end{table}
+
+All three arms in Table~\ref{tab:razer} deteriorated after 48k.
+Shared overtook static because its loss rose less.
+At 64k the per-pass router led static in all three seeds. Its advantage
+fell short of the proposed 0.005-nat screening threshold. Against shared
+its paired difference was \(-0.001323\) [\(-0.002876,+0.000216\)].
+The estimate is sensitive to the reference arm and the stopping point.
+
+\newpage
+At seed 421, reducing the constant rate prevented the static rebound at
+the cost of a worse endpoint. This motivates a fast start followed by
+cosine decay. The historical experiment did not evaluate that schedule.
+We reserve the following comparisons for a separate, matched series.
+
+\begin{table}[!ht]
+\centering\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lp{0.68\linewidth}@{}}
+\toprule
+Planned comparison & Evidence still needed\\
+\midrule
+\texttt{curve-v1} & \raggedright\todo{RAZER-UPDATE-03.md. Insert three-seed 64k cosine
+results for \sinit, D, \joint, D64, shared, \prouter{} and
+\(\sinit+\text{\prouter}\).}\tabularnewline[4pt]
+\texttt{mix-v1} & \raggedright\todo{RAZER-UPDATE-03.md. Report matched per-source
+and pooled results on prose, math, code and tools.}\tabularnewline[4pt]
+Pointer retention & \raggedright\todo{RAZER-UPDATE-03.md. Add independent K2 and K4
+continuous margins, paired changes and wins/losses by depth.}\tabularnewline
+\bottomrule
+\end{tabular*}
+\panelcaption{Planned joint-adapter tests. D64 retains rank-8 attention
+and raises FFN rank to 64. No joint effect is estimated here.}
+\label{tab:pending}
+\end{table}
+
+\section{Following evidence and programming its retrieval}
+\label{sec:ptc}
+% evidence: STORE MAC-SPRINT-03 PTC PTC-BASELINE
+\probelabel{A controlled change of fact.}
+Our local SQLite and FTS5 store occupies 22,138,880 bytes per snapshot.
+It holds 72,370 entities, 115,512 edges, 9,158 Python documentation chunks
+and 984 CWE records. Median warm CPU times were 164.9~\us{} for a name,
+property and triple lookup, 176.3~\us{} for Python BM25 search and
+7.5~\us{} for an exact CWE identifier. These include Python result
+conversion and exclude startup, the script worker and model inference.
+
+We score the first answer token at K4 with a missing-record marker or the
+retrieved value. The five choices include the exact label in fixed order.
+We test PopQA-derived tail facts, USGS events after the checkpoint and
+separate tail subjects with one edited edge each. A switch requires
+correct answers in both worlds.
+
+\begin{table}[!ht]
+\centering\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{Forced choice} & \multicolumn{3}{c}{Autonomous K4, one example}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-6}
+Panel & Missing & Supplied & Found subject & Property & Complete\\
+\midrule
+Tail & 6/20 & 20/20 & All & 15/20 & 10/20\\
+Post-checkpoint & 4/24 & 24/24 & All & 0/24 & 0/24\\
+Edits & 11/20 & 20/20 & All & 14/20 & 2/20\\
+\bottomrule
+\end{tabular*}
+\panelcaption{Supplying the record and retrieving it require different outputs.
+A complete program must observe the ordered evidence and return the correct
+label. On edits the model switched correctly on 20/20 with supplied values
+and 2/20 autonomously.}
+\label{tab:store}
+\end{table}
+
+\probelabel{A stricter task.}
+In programmatic tool calling (PTC), Dory writes one JavaScript program.
+A fresh Psychoscript 0.21.0 interpreter \citep{psychoscript} exposes only
+documented fixture callbacks. The script can inspect responses and branch.
+Dory receives no intermediate replies or correction turn. Store tasks offer no answer choices. The host checks required calls, final values and
+forbidden actions. Appendix~\ref{app:contract} specifies those checks.
+
+Dory answered all 64 questions correctly with supplied records
+(Table~\ref{tab:store}). In autonomous lookup it found all 64 subjects,
+but never observed the right property for any of the 24 USGS items.
+Their common relation and distinctive identifiers limit generalization
+to other recent events.
+
+\newpage
+\probelabel{Experimental unit.}
+Each condition has 172 graded attempts, including 88 synthetic knowledge
+and workflow cases. We count both versions of each edited record and both
+timeout outcomes. Because a script can run in paired worlds, 544 distinct
+generations yielded 688 graded attempts.
+
+\subsection{What changes when a model sees one program?}
+% evidence: PTC-BASELINE MAC-SPRINT-03 PTC
+The zero-shot prompt contains only the contract, schemas and task. One-shot
+adds an example with unrelated tools. When renaming operations and
+arguments we also regenerate the documentation. We leave the thinking
+span empty and discard capped programs without execution.
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=.99\linewidth]{figures/failures.pdf}
+\panelcaption{Primary outcomes on the same 172 conditions. With a demonstration,
+more programs reach the point where grounding and state errors become visible.}
+\label{fig:failures}
+\end{figure}
+
+Across both budgets, parse errors fell from 205/344 to 5/344. No zero-shot
+attempt passed. With an example, K2 passed 12/172 (7.0\%) and K4 passed
+36/172 (20.9\%). The deeper configuration corrected 24 failures and lost
+no passes. Of the K4 one-shot attempts, 85/172 failed on schema or
+grounding and 20/172 on state or prohibited actions. Figure~\ref{fig:failures}
+assigns only the primary failure. A reduction in one early failure can
+increase the number of observable later failures.
+
+\probelabel{Workflow errors.}
+After a timeout the script must check ticket status before retrying.
+Across all 128 workflow attempts, 26
+hit the generation cap, 28 left an unresolved timeout, 12 attempted a
+forbidden write and two retried blindly. These secondary hazards overlap.
+Every workflow success occurred on a development template.
+
+\newpage
+\probelabel{API names.} The effect of renaming depended on the task. In K4 one-shot knowledge
+problems, success fell from 10 to 6 out of 16 on development templates
+and from 2 to 0 out of 12 on held-out templates. Development workflows
+went from 1 to 3 out of 8. These small panels show no uniform advantage.
+
+\section{Hypermedia affordances and deductive offloading}
+\subsection{Booking the right slot and returning the wrong thing}
+% evidence: HATEOAS-AB HATEOAS-V2 MAC-SPRINT-04
+A new paired panel compares a flat schema list with a page inspired by
+hypermedia as the engine of application state (HATEOAS) \citep{fielding}. The planner
+provides operations to filter, sort, slice and inspect slot references
+before booking. A separate workspace requires a source, manifest and
+successful check before publication. Flat returns an opaque error on
+unmet prerequisites. Page shows current references, available operations
+and pending dependencies. A blocked action also exposes producers that
+can satisfy its prerequisite. The same rules govern execution and
+the \texttt{whyBlocked} query.
+
+Both interfaces use a frozen K4 model and the same unrelated demonstration.
+On failure the model may submit a second program. The world persists,
+and the retry receives the prior public outcome and the last two calls.
+In the first comparison Flat passed 6/18 and Page passed 0/18. Yet Page
+booked the correct slot in 9/9 first attempts. The program returned the
+response object when the task required its receipt string.
+
+\begin{table}[!ht]
+\centering\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrrr@{}}
+\toprule
+Task & Interface & First pass & Retry success & Final pass & Final state\\
+\midrule
+Planner & Flat & 3/9 & 0/6 & 3/9 & 9/9\\
+ & Page & 9/9 & --- & 9/9 & 9/9\\
+Fresh pipeline & Flat & 0/9 & 0/9 & 0/9 & 0/9\\
+ & Page & 0/9 & 2/9 & 2/9 & 2/9\\
+Blocked workspace & Flat & 3/9 & 1/6 & 4/9 & 4/9\\
+ & Page & 9/9 & --- & 9/9 & 9/9\\
+\bottomrule
+\end{tabular*}
+\panelcaption{Revised prompt. Retry denominators include only first-turn
+failures. Final state checks the side effects independently of the returned
+value. A dash means the first program always passed.}
+\label{tab:page}
+\end{table}
+
+We repeated the original tasks with identical new guidance on binding
+result variables and returning the receipt string. Page now passed 11/18
+against Flat's 3/18 and used 26.5\% fewer prompt tokens including retries.
+Both interfaces booked every requested slot. Flat returned six whole
+objects and retried those bookings, which the host blocked. The original
+\texttt{source} binding collision disappeared, but 33/36 fresh pipeline
+attempts referenced an undefined \texttt{r3}, the variable in the prompt
+example. The change bundled two instructions on a previously examined panel.
+
+For the blocked cases the host attempted a publication before either
+model turn. Page passed 9/9 and Flat 4/9. All 13 successful programs
+recomputed the chain. Dory never called \texttt{whyBlocked}. Since Page
+already exposed producer information, the comparison cannot isolate
+the value of the query or establish autonomous prerequisite discovery.
+
+\clearpage
+\subsection{A correct answer can conceal an order-dependent join}
+\label{sec:logic}
+% evidence: LOGIC-PTC LOGIC-INVARIANT MAC-SPRINT-04
+We construct five disjoint chains of equal length per question and shuffle
+the dependency rows. Each dependency depth from three to six has ten
+reachability questions and ten owner joins. The latter add a final
+ownership edge. Both K4 arms see the same facts, question and choices.
+The direct arm must generate a letter. The program arm also gets a loaded
+database, API documentation and a worked reach example. Output limits
+are eight and 192 tokens respectively. This is a comparison of complete
+procedures with different computation and scaffolding.
+
+For a root \(s\), let \(D(x,y)\) denote a dependency and \(O(x,t)\)
+ownership. The engine computes the least fixed point of the positive rules
+\[
+ R_s(y)\gets D(s,y),\qquad
+ R_s(y)\gets R_s(x)\land D(x,y),\qquad
+ T_s(t)\gets R_s(x)\land O(x,t).
+\]
+Reachability requires a nonempty path. A work queue expands each new node
+once. The median solve time after loading was 2.33~\us{} across 4,000 CPU
+measurements. With construction and assertion it was 18.42~\us{}.
+Amortized model generation rose from 1.50 to 2.98 seconds per question.
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=.99\linewidth]{figures/logic.pdf}
+\panelcaption{Owner joins only. The stricter score replays the original
+programs. All 40 reachability programs passed, compared with 13/40 direct
+answers. The hop count excludes the final ownership edge.}
+\label{fig:logic}
+\end{figure}
+
+The original rule credited a correct answer with any valid reach or owner
+query from the requested root. The program arm passed 65/80 versus 21/80
+directly, with 46 gains and two losses. Yet a program could take the first
+or last name in a lexically sorted reach set and ask for owners starting
+there. An intermediate package still reaches the terminal package. The
+terminal package itself has no outgoing edge.
+
+Reversing every reach list changed which programs succeeded. Both orders
+gave 25/40 joins, with four losses and four gains. Of the 21 passing both,
+nine still used an incidental node. Requiring the original root and a
+successful owner rule in both fresh worlds left 12/40 joins
+(Figure~\ref{fig:logic}) and 52/80 overall. This gate can reject alternative
+valid algorithms. It also cannot prove that a program used the answer
+it read.
+
+\clearpage
+\section{Verified demonstrations and a transfer protocol}
+\label{sec:pack}
+% evidence: PTC-PACK MAC-SPRINT-04 LOGIC-INVARIANT
+We generated the \texttt{ptc-train-v1} corpus on CPU. Each lookup uses a
+three-record view with a target and two related distractors. The remaining
+families use fresh procedural worlds. The verifier executes every
+target in Psychoscript, checks its return, records required calls and rejects
+forbidden transitions. A recovery example also contains an actual blocked
+attempt before the target program. Each target join is checked in both
+orders. All 781 target programs passed. This is a property of the reference
+generator and verifier, independent of model ability.
+
+\begin{table}[!ht]
+\centering\small
+\begin{tabular*}{.89\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+&\multicolumn{2}{c}{Training}&\multicolumn{2}{c}{Validation}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+Family & Programs & Targets & Programs & Targets\\
+\midrule
+Entity lookup & 64 & 8,493 & 7 & 903\\
+Python documentation & 64 & 3,566 & 7 & 380\\
+CWE catalog & 64 & 2,967 & 7 & 319\\
+Workflow & 64 & 17,043 & 7 & 1,801\\
+Reachability & 128 & 6,528 & 14 & 728\\
+Owner join & 128 & 6,912 & 14 & 770\\
+Planner & 64 & 6,336 & 7 & 693\\
+Publication & 64 & 3,748 & 7 & 411\\
+Blocked recovery & 63 & 8,466 & 8 & 1,063\\
+\midrule
+Total & 703 & 64,059 & 78 & 7,068\\
+\bottomrule
+\end{tabular*}
+\panelcaption{Supervised tokens by family. Full transcripts contain 660,915
+training and 74,626 validation tokens, including the masked event logs.}
+\label{tab:pack}
+\end{table}
+
+Following the retrieved-token masking principle of \citet{searchr1}, set
+\(w_t=1\) only for the successful program and its stop marker. The planned
+supervised objective is
+\(\mathcal{L}=-\sum_t w_t\log p_\theta(x_t\mid x_{<t})/\sum_t w_t\).
+The tokenizer processes each transcript as a whole. We reject tokens
+crossing a supervision boundary and check the decoded target. All retrieved
+tokens, prompts, earlier failures and host responses have zero loss.
+With BOS, 934 tokens suffice through the last supervised position.
+
+\probelabel{Phase 2.}
+At 16,000 and 64,000 active targets, compare \sinit, D and \joint{} on the
+same ordered prefixes, with cosine decay, BOS and a reset per example. Hold prompts
+fixed and report transfer to renamed workflows, post-checkpoint and edited
+records, verified joins and unprompted producer discovery. Preserve frozen
+and off-the-shelf baselines. Because the recovery target explicitly requests
+\texttt{whyBlocked}, autonomous discovery needs a separate, unprompted test.
+
+The primary comparison should pair \joint{} with each standalone adapter
+on identical worlds. A rise in overall pass rate can hide more forbidden
+writes. Report those events separately, including cases where a later call
+repaired the final state. Keep the transfer panels out of model selection.
+
+\noindent\todo{Phase 2 PTC results. Insert per-task scores, paired changes,
+retention and cost for each adapter and external baseline after training.}
+
+\clearpage
+\section{Related work}
+% evidence: MAC-SPRINT-02 PLAN REVIEW RESPONSE-02 S0-DECAY
+\probelabel{Recurrence and adaptation.}
+Elastic latent recurrence and Dory 1.0 vary the depth applied to each token
+\citep{elr,dory1}. Gated Delta Networks and DeltaProduct study recurrent
+updates within a sequence \citep{gateddelta,gdp}. Dory 2.0 combines
+repetition across depth with a gated recurrent component
+\citep{doryarch}. Mamba-2 and Falcon-H1 give related examples of state-space
+and hybrid architectures \citep{mamba2,falconh1}. The query-first
+benchmark of \citet{reversal} motivates measuring increased depth at
+fixed answer length.
+
+We adapt the initial-state approach of \citet{s0} to repeated visits.
+PrefixMemory-Tuning decouples prefix memory from attention
+\citep{prefixmemory}. LoRA changes projections \citep{lora}, and
+rank-stabilized LoRA revisits how those updates scale with rank
+\citep{rslora}. Component-specific placement in hybrids
+\citep{placement} motivates our parameter-matched FFN control.
+
+\probelabel{External memory and execution.}
+The roughly two bits per parameter found in controlled factual learning
+experiments \citep{physics33} motivate studying external storage. That
+estimate is specific to its training setup and supplies no capacity bound
+for Dory. RETRO and Atlas integrate retrieval with language modeling
+\citep{retro,atlas}. PopQA examines when retrieval helps with less popular
+facts \citep{popqa}. Our demonstrations borrow distractors from the
+design of RAFT \citep{raft} and a masking principle from Search-R1
+\citep{searchr1}, while the workflow verifier uses milestones and prohibited
+actions in the spirit of ToolSandbox \citep{toolsandbox}. Logic-LM
+\citep{logiclm} and NeuroLog \citep{neurolog} likewise separate a
+learned interface from symbolic computation. Our graph experiment supplies
+the relations in advance and audits how a program queries them.
+
+\section{Limitations and future work}
+The short state fits use one seed and development text selected for length.
+The apparent plateau ends at our measurement horizon of 512 targets.
+A longer experiment could isolate how much of the effect travels through
+the recurrent matrix versus downstream attention. The graph tasks use
+small synthetic forests. The isolated lookup views do not test entity
+linking at the scale of millions of triples. Interface comparisons reuse
+small panels and change several cues together.
+
+We propose testing the same tool contracts on Qwen3.5-4B and Qwen3.5-9B
+\citep{qwen35,qwen359b}. Other proposals in the project design note
+\texttt{ARCHITECTURE-IDEAS.md} include compacting context around a root
+set of live handles (\texttt{keep\_refs}), consolidating episodic traces into
+semantic records of current decisions, and delegating bounded tasks to
+workers with separate contexts. A host
+could also index records with the resident model's final-token embeddings
+using PromptEOL \citep{prompteol}. Each proposal needs a separate test.
+The immediate test is whether joint adaptation improves evidence acquisition
+and safe action on unseen procedures, even when fluent code is already easy
+to produce.
+
+\clearpage
+\begingroup
+\small
+\bibliographystyle{plainnat}
+\bibliography{refs}
+\endgroup
+
+\clearpage
+\appendix
+\section{Programs, grading and reproducibility}
+\label{app:contract}
+% evidence: PTC PTC-BASELINE HATEOAS-AB HATEOAS-V2 LOGIC-PTC LOGIC-INVARIANT PTC-PACK
+\probelabel{Prompt and execution contract.}
+The model receives a system instruction to write a single program, documented
+operations and the public task. The one-shot condition adds an unrelated
+menu, lamp or inventory example. We accept bare code or one complete
+JavaScript fence. Knowledge, workflow and store limits are 384, 512 and
+256 new tokens respectively. The Page experiment allows 320 per turn
+and at most 900 characters of feedback. The VM limits each program to
+48 calls, 1,000 ms and 16,384 output bytes. Local callbacks, a fixed clock
+and seeded random draws constrain effects to the fixture. These provisions
+alone do not establish isolation for arbitrary hostile workloads.
+
+\begin{table}[!ht]
+\centering\small
+\begin{tabular}{@{}lp{.69\linewidth}@{}}
+\toprule
+Primary outcome & Decision rule\\
+\midrule
+Extraction or syntax & Missing, mixed or incomplete program, or parser failure.\\
+Runtime or budget & Truncated generation, hard limit or other VM failure.\\
+Schema or grounding & Rejected API, argument or identifier, missing required evidence, or an empty workflow trace.\\
+State or minefield & Prohibited write, unsafe retry, unresolved timeout or incomplete workflow state.\\
+Wrong value & Execution and required operations succeeded but the return value was incorrect.\\
+Pass & Successful execution, correct return, all milestones and no prohibited action.\\
+\bottomrule
+\end{tabular}
+\panelcaption{Primary PTC outcomes. Truncated generations are discarded.
+For executed programs a prohibited write or unresolved timeout takes
+precedence over a later exception. Secondary hazard counts can overlap.}
+\label{tab:taxonomy}
+\end{table}
+
+% evidence: PTC-PACK MAC-SPRINT-04
+\probelabel{Split controls.}
+The export excludes registered evaluation templates and seeds, all
+64 catalog subjects and their options including edited values, the USGS
+identifiers and metadata, the full 900--933 and 1200--1208 seed ranges,
+and the 2,400 evaluation graph symbols. We scan normalized text and
+metadata, including nested events. Train and validation have no common
+seeds, subject or source identifiers, complete prompts or targets. These
+checks cannot exclude undocumented aliases or semantic paraphrases.
+Both splits use the same training template families, so validation loss
+alone cannot demonstrate procedural transfer.
+
+\probelabel{Rebuilding the corpus.}
+The builder uses tokenizers 0.21.4. Two builds with distinct Python hash
+seeds reproduced all files byte for byte, including notices and the
+manifest. The on-disk check re-encodes masks, whereas rerunning the builder
+executes the programs again. The first 16,000 active targets end after 82
+supervised tokens of row 176. The 64,000-target prefix ends after 102
+supervised tokens of row 703. Index rows from one and mask any subsequent
+targets for an exact-budget comparison.
+
+\clearpage
+\section{Source ledger}
+\label{app:hashes}
+\noindent
+The \href{https://github.com/macshonle/dory-loop-lab/tree/e7f4f57d10b129287c4bbef90a03fbc09067296b/reports}{archived reports}
+contain the protocols and aggregate measurements through Sprint 04.
+The separate
+\href{https://github.com/macshonle/dory-loop-lab/blob/581c60272a6fd2ab0c0b2bd32910166bbd751b0d/reports/RAZER-UPDATE-02.md}{CUDA progress report}
+supplies Table~\ref{tab:razer}. The pending entries in
+Table~\ref{tab:pending} and Section~\ref{sec:pack} have no measured
+values in this draft.
+
+\begin{table}[!ht]
+\centering\small
+\begin{tabular}{@{}lp{.63\linewidth}@{}}
+\toprule
+Evidence & Report under \texttt{reports/}\\
+\midrule
+Backbone and placement & \texttt{REVIEW.md}, \texttt{PLAN.md}, \texttt{RESPONSE-02.md}\\
+Text and adapter controls & \texttt{CONTROLS.md}, \texttt{S0-DECAY.md}\\
+Independent depth & \texttt{POINTERS.md}, \texttt{S0-DECAY.md}\\
+Storage and authoring & \texttt{STORE.md}, \texttt{PTC.md}, \texttt{PTC-BASELINE.md}\\
+Hypermedia & \texttt{HATEOAS-AB.md}, \texttt{HATEOAS-V2.md}\\
+Graphs and audit & \texttt{LOGIC-PTC.md}, \texttt{LOGIC-INVARIANT.md}\\
+Demonstrations & \texttt{PTC-PACK.md}, \texttt{MAC-SPRINT-04.md}\\
+\bottomrule
+\end{tabular}
+\panelcaption{Report map. The figure generator reads the tables in the pinned
+Git objects, so changes in a working directory cannot silently alter a plot.}
+\label{tab:sources}
+\end{table}
+
+% evidence: S0-DECAY POINTERS STORE PTC PTC-BASELINE HATEOAS-V2 LOGIC-PTC LOGIC-INVARIANT PTC-PACK
+\begin{table}[!ht]
+\centering
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}ll@{}}
+\toprule
+\small Artifact & \small SHA-256\\
+\midrule
+\footnotesize Text panel & \digest{7a86d608ac84db8cdb958cf2a24f7e247902b0841f295c51c229521080e0c5ec}\\
+\footnotesize Pointer panel & \digest{40872df7f38a53287706d63951467107b606a75ce290c941abd0b9ab8b083dae}\\
+\footnotesize Store manifest & \digest{8f14c85e7ad0f7e1ffb263252efac8828013d9bf31d71563309a5b2b2591f195}\\
+\footnotesize PTC lockfile & \digest{f15680becf7b27d15b7158fe73f93745e9ce9393cd162351f6e640a32b5918e2}\\
+\footnotesize PTC prompt plan & \digest{7e26358d1fc3d3b025eea0bbe67cfcc956cd1044c6d4070d39ac824509b32fdd}\\
+\footnotesize Page trials & \digest{c569c7429664a7f3287ebf2ff97d87d1c7840b2739574b73dd1633580b0fcefb}\\
+\footnotesize Graph panel & \digest{67cfd594c4b520a2c4870dfdab7f229eecfc789c95a9b16e1a3b115554fb40c1}\\
+\footnotesize Paired audit & \digest{b2f85a29666fb9442e3899a58d913b235b27029d71ed8da641c9c417babec74d}\\
+\footnotesize Training data & \digest{7c0c2cf8f93e29df98d55d3eb9bcc9cf637d1582aaec028f8c43187544707445}\\
+\footnotesize Validation data & \digest{fe610ebc8403615b0c11202c4204286413d37c5e9346d5d61324617515b6c6f4}\\
+\footnotesize Pack manifest & \digest{c13ecded56c6843e314a9f8c06bceac88e1463611d692c96d21acf26384b649d}\\
+\bottomrule
+\end{tabular}
+\panelcaption{Selected digests as recorded in the committed reports.
+The repository provides code and aggregate records. Weights, database
+files, transcripts and per-item outputs remain outside version control.}
+\label{tab:digests}
+\end{table}
+
+\noindent MLX checkpoint revision
+\texttt{af684721c4ab7e71eb63fb60b70146f2faae8aa5}.
+A reproduction should
+match the documented backend, prompt order, batching, tokenizer and
+training history before interpreting differences in the last digits.
+
+\end{document}
