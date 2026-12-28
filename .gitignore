@@ -33,3 +33,8 @@ cache/
 *.tar*
 *.json
 !looplab/checkpoint.json
+node_modules/
+!looplab/ptc/package.json
+!looplab/ptc/package-lock.json
+*.sqlite*
+*.db
