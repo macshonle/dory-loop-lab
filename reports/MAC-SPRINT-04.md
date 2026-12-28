@@ -1,5 +1,101 @@
 # Mac Sprint 04 · HATEOAS Binding Control, Order-Invariant Logic Joins, and Verifiable PTC Training Pack
 
+## Execution record
+
+Completed in order on `mac/curve-v1` from `e2522a8f91098f8fecf35f444893deee1015cb49`.
+Each mission was tested, committed, pushed and verified against the remote
+branch before the next one started. Only Mission 1 generated model answers.
+Frozen Dory 2.0 4B BF16 revision `af684721c4ab7e71eb63fb60b70146f2faae8aa5`
+ran K4 greedy in MLX under the exclusive `../atlas/.metal.lock`. Missions 2
+and 3 used CPU replay and local generation of reference demonstrations.
+No model training ran on this Mac.
+
+| Checkpoint | Implementation commit | CPU tests passed |
+|---|---|---:|
+| [1 · Bindings and blocked workspaces](HATEOAS-V2.md) | `b337534b1375b104bfdaac7f695e060f2538cfbf` | 223 |
+| [2 · Order-invariant joins](LOGIC-INVARIANT.md) | `df8f4208196fa0476e70ad933e97d15ae987379a` | 234 |
+| [3 · Verified training pack](PTC-PACK.md) | `2ddd0902e0ac204e73e0c414737f642f89a81a49` | 253 |
+
+Each checkpoint used `python -B -m unittest discover -s tests -v` in the CPU
+environment with one BLAS thread. Six optional Metal tests skipped each time.
+At final verification all six passed separately under the same Metal lock,
+including the archived S0 prefill parity check. That covers all 259 tests.
+The linked reports contain the commands, control results and digests.
+
+The final Metal checks used the existing archive and MLX environment.
+
+```sh
+DORY_TEST_METAL=1 DORY_S0_ARCHIVE=runs/sprint-03 DORY_MLX_DIR=../dory2/bf16 ../ouro/.venv/bin/python -B - <<'PY'
+import fcntl, unittest
+with open("../atlas/.metal.lock", "a") as file:
+    fcntl.flock(file, fcntl.LOCK_EX)
+    suite = unittest.defaultTestLoader.loadTestsFromNames(
+        ["tests.test_mac_history", "tests.test_mac_s0", "tests.test_decay_mlx"]
+    )
+    results = unittest.TextTestRunner(verbosity=2).run(suite)
+    raise SystemExit(int(not results.wasSuccessful()))
+PY
+```
+
+### Frozen interface results
+
+| Panel | Flat first → final | Page first → final | Page only / Flat only | Final state Flat / Page |
+|---|---:|---:|---:|---:|
+| Planner, 9 | 3 → 3 | 9 → 9 | 6 / 0 | 9 / 9 |
+| Fresh pipeline, 9 | 0 → 0 | 0 → 2 | 2 / 0 | 0 / 2 |
+| Original panel, 18 | 3 → 3 | 9 → 11 | 8 / 0 | 9 / 11 |
+| Blocked workspace, 9 | 3 → 4 | 9 → 9 | 5 / 0 | 4 / 9 |
+
+Page used 26.5% fewer prompt tokens across the original panel. Both arms
+booked correctly on every planner first turn. Six Flat responses returned
+objects and then retried the booking. In fresh pipelines the `source`
+collision disappeared, but 33/36 attempts used an undefined `r3` after the
+prompt gave that variable as an example. On blocked workspaces the host
+forced nine initial blocks per arm. Dory made zero `whyBlocked` calls.
+Treat the result as a comparison of the entire interfaces. Replay matched
+all 84 generated turns byte for byte.
+
+### Invariant score on the original programs
+
+| Join criterion | Passes out of 40 |
+|---|---:|
+| Original order | 25 |
+| Reversed order | 25 |
+| Both orders | 21 |
+| Both orders and verified root owner query | 12 |
+
+Four original passes failed under reversal and four failures became passes.
+Nine other shortcuts survived reversal but lacked root evidence. The
+unchanged 40/40 reach score brings the new total to **52/80**. The
+[original 65/80](LOGIC-PTC.md) remains available for historical comparisons.
+
+### Razer handoff
+
+| Local file | Programs | Supervised tokens | SHA-256 |
+|---|---:|---:|---|
+| `train.jsonl` | 703 | 64,059 | `7c0c2cf8f93e29df98d55d3eb9bcc9cf637d1582aaec028f8c43187544707445` |
+| `valid.jsonl` | 78 | 7,068 | `fe610ebc8403615b0c11202c4204286413d37c5e9346d5d61324617515b6c6f4` |
+| `manifest.json` | — | — | `c13ecded56c6843e314a9f8c06bceac88e1463611d692c96d21acf26384b649d` |
+
+Both independent builds matched on all four files including notices.
+All 781 target programs passed. There were zero registered evaluation
+matches, zero shared seeds, subjects, source IDs, full prompts or targets
+between splits and zero retrieved tokens with loss. These are exact
+identity and normalized text checks. They do not cover unknown aliases.
+The builder, tests and aggregate manifest are public. The generated pack,
+databases and traces stay local under ignored `data/` and `runs/` paths.
+
+Rebuild with the [pack instructions](PTC-PACK.md#reproduction) on the
+Razer. Use a mask-aware reader and reset the recurrent state per program.
+With one BOS, the longest prompt plus target fits in 934 tokens. The
+[exact 16k and 64k boundaries](PTC-PACK.md#exact-token-budgets) let all
+three adapter arms use the same supervised positions. Adapter outcomes
+remain unmeasured on this pack.
+
+---
+
+## Original brief
+
 **Context.** Sprint 03 (`e2522a8`) and the Razer's live 64k screen (`RAZER-UPDATE-03` in progress) converged on two clear findings:
 1. **On the Razer (`curve-v1`, 64k, seeds 421 & 422):** `S0 + D` (`2.16M + 11.80M` params) beat *every* standalone arm—beating `D` alone by `0.00837` nats, `S0` alone by `0.00903` nats, `D64` by `0.00853` nats, and `S0 + pass_router` by `0.00239` nats—confirming that initial-state steering (`S0`) and per-token adaptation (`D`) stack additively.
 2. **On the Mac (frozen Dory 2.0 K4, Sprint 03):**
