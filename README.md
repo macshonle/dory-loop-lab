@@ -1,6 +1,6 @@
 # Dory Loop Lab
 
-**[Mac Sprint 04](reports/MAC-SPRINT-04.md)** · [Bindings and blocked requests](reports/HATEOAS-V2.md)
+**[Mac Sprint 04](reports/MAC-SPRINT-04.md)** · [Bindings and blocked requests](reports/HATEOAS-V2.md) · [Order-invariant joins](reports/LOGIC-INVARIANT.md)
 
 **[Mac Sprint 03](reports/MAC-SPRINT-03.md)** · [Autonomous scripts](reports/PTC-BASELINE.md) · [Contextual tools](reports/HATEOAS-AB.md) · [Graph traversal](reports/LOGIC-PTC.md)
 

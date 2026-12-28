@@ -89,8 +89,9 @@ def database(row):
 class Graph:
     tools = TOOLS
 
-    def __init__(self, row):
+    def __init__(self, row, *, reverse=False):
         self.engine = database(row)
+        self.reverse = reverse
         self.start = row["start"]
         self.gold = row["gold"]
         self.reached = False
@@ -118,7 +119,7 @@ class Graph:
                 self.reached = True
             if op == "run_rules" and args["relation"] == "owner" and result:
                 self.joined = True
-        return result
+        return result[::-1] if self.reverse and op == "query_reach" else result
 
     def score(self, value):
         evidence = self.reached or self.joined
@@ -146,7 +147,7 @@ def reference(row):
     )
 
 
-def execute(row, gen):
+def execute(row, gen, *, reverse=False):
     code = extract(gen["text"])
     if gen["stop"] == "cap":
         return "runtime_or_budget", {
@@ -163,7 +164,7 @@ def execute(row, gen):
     full = (
         NAMESPACE + "const choices = " + sandbox.compact(row["options"]) + ";\n" + code
     )
-    graph = Graph(row)
+    graph = Graph(row, reverse=reverse)
     outcome = sandbox.trial(graph, full, seed=421, split="heldout")
     bucket = (
         "runtime_or_budget"
@@ -171,6 +172,51 @@ def execute(row, gen):
         else classify({**outcome, "code": full}, family="logic")
     )
     return bucket, outcome
+
+
+def owner_evidence(row, trial):
+    """Audit host receipts. An off-root lookup cannot be laundered by a dummy root call."""
+    kinds = set()
+    for event in trial["events"]:
+        if event["name"] != "__graph_run_rules":
+            continue
+        try:
+            args = sandbox.normalize({"params": PARAMS["run_rules"]}, event["args"])
+        except ValueError:
+            kinds.add("invalid")
+            continue
+        if args["relation"] != "owner":
+            continue
+        start = args["start"]
+        if isinstance(start, list):
+            kinds.add("list")
+        elif start != row["start"]:
+            kinds.add("off_root")
+        elif event["response"] == {"ok": True, "value": [row["options"][row["gold"]]]}:
+            kinds.add("root")
+        else:
+            kinds.add("invalid")
+    return next(iter(kinds)) if len(kinds) == 1 else ("mixed" if kinds else "absent")
+
+
+def invariant(row, gen):
+    """The join gate is strict in both fresh worlds. Keep single-relation scores unchanged."""
+    join = row["family"] == "join"
+
+    def attempt(reverse):
+        bucket, trial = execute(row, gen, reverse=reverse)
+        kind = owner_evidence(row, trial) if join else "reach"
+        root = kind == "root" if join else trial.get("score", {}).get("grounded", False)
+        return {"bucket": bucket, "trial": trial, "root": root, "evidence": kind}
+
+    normal = attempt(False)
+    other = attempt(True) if join else None
+    passes = all(
+        run["bucket"] == "pass" and run["root"]
+        for run in (normal, other)
+        if run is not None
+    )
+    return {"original": normal, "reversed": other, "pass_invariant": passes}
 
 
 def direct(row, gen):
@@ -291,9 +337,64 @@ def summarize(rows):
     return table
 
 
-def grade(root, data, plan, *, write=False):
+# Read-only compatibility with the published Sprint 03 snapshot. The original
+# probe self-hashed, so admit only this exact journal with the original digest.
+LEGACY_MANIFEST = "9ee93aad6f60c617d68f03e201277776bd6fa0456deb644ce3de1ca9851c8b8c"
+LEGACY_PROBE = "88ecfe60f4af41f1f6c20f4c9183ec1f990e309790aad5b2b5a5fe21fcdcb348"
+LEGACY_BATCHES = "cf66d5d049701d2071f6a19f39d5a38dcf6d0b7cd45b333b55aef6f0bd6a70e6"
+LEGACY_TRIALS = "a93600276dd56cea4029ad32b36afb55d8f0faa0f7e58ca39ebfd74faeffdc3e"
+
+
+def source_contract(root, *, write=False):
+    required = contract()
+    if not write and digest(root / "manifest.json") == LEGACY_MANIFEST:
+        batches = {p.name: digest(p) for p in root.glob("batch-*.json")}
+        if (
+            greedy.fingerprint(batches) != LEGACY_BATCHES
+            or digest(root / "trials.jsonl") != LEGACY_TRIALS
+        ):
+            raise ValueError("Changed historical logic journal")
+        required["logic_probe.py"] = LEGACY_PROBE
+    return required
+
+
+def invariant_summary(rows):
+    def count(subset):
+        canonical = {r["id"] for r in subset if r["original"]["bucket"] == "pass"}
+        reversed_ids = {r["id"] for r in subset if r["reversed"]["bucket"] == "pass"}
+        return {
+            "n": len(subset),
+            "original": len(canonical),
+            "reversed": len(reversed_ids),
+            "both": len(canonical & reversed_ids),
+            "lost": len(canonical - reversed_ids),
+            "gained": len(reversed_ids - canonical),
+            "neither": len(subset) - len(canonical | reversed_ids),
+            "pass_invariant": sum(r["pass_invariant"] for r in subset),
+        }
+
+    joins = [r for r in rows if r["family"] == "join"]
+    return {
+        "joins": count(joins),
+        "by_hop": {
+            str(h): count([r for r in joins if r["hop"] == h])
+            for h in sorted({r["hop"] for r in joins})
+        },
+        "by_original_evidence": {
+            k: count([r for r in joins if r["original"]["evidence"] == k])
+            for k in sorted({r["original"]["evidence"] for r in joins})
+        },
+        "reach": sum(r["pass_invariant"] for r in rows if r["family"] == "reach"),
+        "pass_invariant": sum(r["pass_invariant"] for r in rows),
+        "n": len(rows),
+    }
+
+
+def grade(root, data, plan, *, write=False, audit=None):
+    if write and audit is not None:
+        raise ValueError("Audit requires an existing journal")
     manifest = json.loads((root / "manifest.json").read_bytes())
-    if any(manifest[k] != v for k, v in contract().items()):
+    if any(manifest[k] != v for k, v in source_contract(root, write=write).items()):
         raise ValueError("Different experiment contract")
     output = greedy.read(root, plan)
     trials = []
@@ -301,7 +402,17 @@ def grade(root, data, plan, *, write=False):
         trial = {"id": row["id"], "family": row["family"], "hop": row["hop"]}
         for mode, cap in CAP.items():
             gen = output[4, cap, prompt(row, mode)]
-            bucket, receipt = (direct if mode == "direct" else execute)(row, gen)
+            if audit is not None and mode == "logic":
+                check = invariant(row, gen)
+                audit.append(
+                    {**{key: row[key] for key in ("id", "family", "hop")}, **check}
+                )
+                bucket, receipt = (
+                    check["original"]["bucket"],
+                    check["original"]["trial"],
+                )
+            else:
+                bucket, receipt = (direct if mode == "direct" else execute)(row, gen)
             score = receipt.get("score", {})
             trial[mode] = {
                 "bucket": bucket,
@@ -324,9 +435,39 @@ def grade(root, data, plan, *, write=False):
     }
 
 
+def publish_audit(root, dest, audit):
+    if root.resolve() == dest.resolve():
+        raise ValueError("Preserve the source journal")
+    dest.mkdir(parents=True, exist_ok=True)
+    path = dest / "invariant.jsonl"
+    raw = "".join(sandbox.compact(r) + "\n" for r in audit).encode()
+    if path.exists() and path.read_bytes() != raw:
+        raise ValueError("Invariant replay differed")
+    if not path.exists():
+        path.write_bytes(raw)
+    report = {
+        "source": digest(root / "trials.jsonl"),
+        "manifest": digest(root / "manifest.json"),
+        "grader": greedy.fingerprint(contract()),
+        "traces": digest(path),
+        "summary": invariant_summary(audit),
+    }
+    result = dest / "summary.json"
+    if result.exists() and json.loads(result.read_bytes()) != report:
+        raise ValueError("Invariant summary changed")
+    if not result.exists():
+        result.write_text(sandbox.compact(report) + "\n")
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("controls", "generate", "replay"))
+    parser.add_argument(
+        "command", choices=("controls", "generate", "replay", "invariant")
+    )
+    parser.add_argument(
+        "--audit-out", type=Path, default=Path("runs/logic-invariant-v1")
+    )
     parser.add_argument("--out", type=Path, default=Path("runs/logic-v1"))
     parser.add_argument("--model", type=Path, default=Path("../dory2/bf16"))
     parser.add_argument("--lock", type=Path, default=Path("../atlas/.metal.lock"))
@@ -337,7 +478,9 @@ def main():
     prerequisite = root / "controls.json"
     config = {
         "data": greedy.fingerprint(data),
-        "protocol": greedy.fingerprint(contract()),
+        "protocol": greedy.fingerprint(
+            source_contract(root, write=args.command in ("controls", "generate"))
+        ),
         "plan": greedy.fingerprint(plan),
     }
     if args.command == "controls":
@@ -363,9 +506,13 @@ def main():
         result = grade(root, data, plan, write=True)
         path.write_text(sandbox.compact(result) + "\n")
     else:
-        result = grade(root, data, plan)
+        audit = [] if args.command == "invariant" else None
+        result = grade(root, data, plan, audit=audit)
         if json.loads(path.read_bytes()) != result:
             raise ValueError("Summary differed")
+        if audit is not None:
+            print(sandbox.compact(publish_audit(root, args.audit_out, audit)))
+            return
     print(sandbox.compact(result["summary"][-1]))
 
 
