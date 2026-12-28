@@ -108,6 +108,8 @@ counts include all attempts and are disjoint at the call level.
 
 ## Reproduction and checks
 
+Implementation commit [`26d0e110d4851c05ba6e586c4a1a36943a6615f2`](https://github.com/macshonle/dory-loop-lab/commit/26d0e110d4851c05ba6e586c4a1a36943a6615f2).
+
 Starting commit `61906f6bd89620774c2bfc72ee832f30a8103392`. The [execution
 record](MAC-SPRINT-03.md) gives the implementation commit. Local state,
 programs and traces stay in `runs/hateoas-v1`. Use a fresh output directory

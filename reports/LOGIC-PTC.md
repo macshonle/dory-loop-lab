@@ -148,6 +148,8 @@ rules supply no evidence about how frequently Dory writes a usable script.
 
 ## Reproduction
 
+Implementation commit [`ad2ff2c6ebf00ee77963d5e5c6ec700a06416d67`](https://github.com/macshonle/dory-loop-lab/commit/ad2ff2c6ebf00ee77963d5e5c6ec700a06416d67).
+
 Start from `26d0e110d4851c05ba6e586c4a1a36943a6615f2`. The [sprint ledger](MAC-SPRINT-03.md)
 records the implementation commit. Use the [locked interpreter](PTC.md) and
 the same greedy driver and frozen BF16 revision as [Mission 1](PTC-BASELINE.md).

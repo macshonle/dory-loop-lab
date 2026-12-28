@@ -1,5 +1,104 @@
 # Mac Sprint 03 · Frozen Dory PTC Baseline, HATEOAS Affordance A/B, and Datalog Depth Offload
 
+## Execution record
+
+Completed in order on `mac/curve-v1` from `d1f7e2bb42e0ffa969e6bb7b3dbf387d3d7ccf2f`.
+Each mission was independently tested, committed, pushed and checked against
+the remote branch before the next mission. All Dory evaluations used frozen
+BF16 revision `af684721c4ab7e71eb63fb60b70146f2faae8aa5`, greedy MLX
+decoding and the exclusive `../atlas/.metal.lock`. No training ran on this Mac.
+
+| Mission and report | Implementation commit | CPU tests passed |
+|---|---|---:|
+| [1 · Autonomous program baseline](PTC-BASELINE.md) | `61906f6bd89620774c2bfc72ee832f30a8103392` | 177 |
+| [2 · Flat versus contextual tools](HATEOAS-AB.md) | `26d0e110d4851c05ba6e586c4a1a36943a6615f2` | 194 |
+| [3 · Fixpoint offload](LOGIC-PTC.md) | `ad2ff2c6ebf00ee77963d5e5c6ec700a06416d67` | 210 |
+
+**The largest measured gain was on graph traversal.** With the same user
+questions, Dory answered 21/80 directly and 65/80 with programs. The logic
+arm had a worked one-edge example, an explicit API and a ready-to-query copy
+of the facts. It cost about twice as much generation time per question.
+This is evidence for offloading well-specified relations. It leaves open
+how to extract the facts and whether the effect transfers to other domains.
+
+### 1 · A single example made many more scripts parse
+
+Each condition scores 172 executions, including both timeout worlds and both
+versions of the 20 edited facts. One example reduced parse failures across
+the two budgets from 205/344 to 5/344. With the example, K4 gained 24 passes
+and lost none compared with K2. The remaining errors largely concerned the
+schema or required evidence. No held-out workflow passed. At best Dory
+switched correctly on 2/20 edited subjects, compared with 20/20 in the prior
+host-supplied, multiple-choice probe. Those are different tasks.
+
+| Budget | Shots | Extract or syntax | Runtime or budget | Schema or grounding | State or minefield | Wrong answer | Pass |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| K2 | 0 | 137 | 14 | 7 | 14 | 0 | 0 |
+| K4 | 0 | 68 | 14 | 70 | 14 | 6 | 0 |
+| K2 | 1 | 4 | 36 | 106 | 6 | 8 | 12 |
+| K4 | 1 | 1 | 21 | 85 | 20 | 9 | 36 |
+
+### 2 · Correct writes and usable return values diverged
+
+Flat tools passed 6/18 after retries. The contextual page passed 0/18.
+Yet the page booked 9/9 calendars correctly and returned an object where
+the task required just its receipt string. Flat tools booked none. The page
+pipeline failed before the first tool call. Neither arm made a blocked
+request, and Dory never consulted the capability index. This leaves the
+effect of prerequisite explanations unresolved.
+
+| Interface | Prompt tokens | Illegal calls | Blocked | Final runtime | Final schema | Final pass |
+|---|---:|---:|---:|---:|---:|---:|
+| Flat | 19,211 | 21 | 0 | 0 | 12 | 6 |
+| Page | 15,403 | 7 | 0 | 11 | 7 | 0 |
+
+### 3 · Offloading helped at every tested depth
+
+| Dependency hops | Direct / 20 | Program / 20 | Paired wins / losses | Program schema errors | Program wrong values |
+|---|---:|---:|---:|---:|---:|
+| 3 | 5 | 16 | 11 / 0 | 1 | 3 |
+| 4 | 3 | 14 | 12 / 1 | 3 | 3 |
+| 5 | 5 | 19 | 14 / 0 | 0 | 1 |
+| 6 | 8 | 16 | 9 / 1 | 3 | 1 |
+
+Reachability was 40/40 with programs. Ownership joins were 25/40.
+A post-hoc replay reversed the returned reach set without changing its
+members. The join total stayed at 25/40, concealing four gains and four
+losses. All 12 scripts that applied the ownership rule from the original
+start survived this check. The median CPU solve took 2.33 µs, with 18.42 µs
+for construction and solve together.
+
+### Verification and limits
+
+Each report gives full commands, hashes, reference controls, paired tables
+and failure details. Tests ran from the repository root with the pinned
+Psychoscript dependencies installed. The six optional Metal tests skipped in
+CPU discovery all passed separately under the same Metal lock. Per-item
+outputs, sandbox receipts and databases are local only. The new examples
+were synthetic. Held-out workflows, post-checkpoint items and edited facts
+were excluded from demonstrations and prompt iteration. The preliminary
+high-memory Mission 1 process was discarded. All reported conditions used
+the final bounded prefill driver and the original prompt plan.
+
+```sh
+python -B -m unittest discover -s tests -v
+DORY_TEST_METAL=1 DORY_S0_ARCHIVE=runs/sprint-03 DORY_MLX_DIR=../dory2/bf16 ../ouro/.venv/bin/python -B - <<'PY'
+import fcntl, unittest
+with open("../atlas/.metal.lock", "a") as file:
+    fcntl.flock(file, fcntl.LOCK_EX)
+    suite=unittest.defaultTestLoader.loadTestsFromNames(["tests.test_mac_history","tests.test_mac_s0","tests.test_decay_mlx"])
+    results=unittest.TextTestRunner(verbosity=2).run(suite)
+    raise SystemExit(int(not results.wasSuccessful()))
+PY
+```
+
+For a follow-up, hold the agent and task constant while changing only the
+return convention and binding names. Then force a recoverable precondition
+failure in both interfaces. For joins, vary result order and require evidence
+from the intended source node. These proposed controls remain open.
+
+## Original sprint plan
+
 **Context.** Sprint 02 (`d1f7e2b`) established three foundations:
 1. `S0` tuning retains a statistically significant advantage through 512 tokens (`+0.02203` nats at `257–512` over `D-bos`) with zero K4 pointer-depth regression and zero extra inference FLOPs ([S0-DECAY.md](S0-DECAY.md)).
 2. The pinned `psychoscript 0.21.0` harness passes `88/88` reference scripts, fails `0/88` null controls, and produces byte-identical training traces with `Search-R1`-aligned retrieved-token loss masks ([PTC.md](PTC.md)).

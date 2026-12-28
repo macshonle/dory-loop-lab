@@ -1,5 +1,7 @@
 # Dory Loop Lab
 
+**[Mac Sprint 03](reports/MAC-SPRINT-03.md)** · [Autonomous scripts](reports/PTC-BASELINE.md) · [Contextual tools](reports/HATEOAS-AB.md) · [Graph traversal](reports/LOGIC-PTC.md)
+
 **[Mac Sprint 02](reports/MAC-SPRINT-02.md)** · [S0 over 512 tokens](reports/S0-DECAY.md) · [Psychoscript harness](reports/PTC.md) · [Local store and edits](reports/STORE.md)
 
 **[Mac Sprint 01](reports/MAC-SPRINT-01.md)** · [Pointer depth](reports/POINTERS.md) · [Training options](reports/RECIPES.md) · [32-step controls](reports/CONTROLS.md) · [Four-source stream](reports/MIX.md)

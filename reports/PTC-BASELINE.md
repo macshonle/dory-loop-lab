@@ -153,6 +153,8 @@ mean a failure became a pass and losses mean the reverse.
 
 ## Reproduction
 
+Implementation commit [`61906f6bd89620774c2bfc72ee832f30a8103392`](https://github.com/macshonle/dory-loop-lab/commit/61906f6bd89620774c2bfc72ee832f30a8103392).
+
 Starting commit `d1f7e2bb42e0ffa969e6bb7b3dbf387d3d7ccf2f`.
 See the [sprint ledger](MAC-SPRINT-03.md) for the checkpoint hash. The
 untracked input plan had SHA-256
