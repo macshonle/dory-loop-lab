@@ -27,6 +27,17 @@ cache/
 *.arrow
 *.csv
 *.log
+# LaTeX state, intermediate formats and local manuscript builds
+*.aux
+*.out
+*.bbl
+*.blg
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.xdv
+*.toc
+/paper/main.pdf
 *.pem
 *.key
 *.zip
