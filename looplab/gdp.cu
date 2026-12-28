@@ -65,10 +65,11 @@ extern "C" __global__ void gdp_backward(
     const float* q, const float* k, const float* v, const float* decay,
     const float* beta, const float* history, const float* dy,
     float* dq, float* dk_write, float* dk_read, float* dv,
-    float* ddecay, float* dbeta, float* dinitial, int length, int use_initial) {
+    float* ddecay, float* dbeta, float* carry, int length) {
     const int h = blockIdx.x, d = blockIdx.y * blockDim.y + threadIdx.y;
     const int heads = gridDim.x;
-    float2 g = make_float2(0.f, 0.f);
+    // Continue the same reverse scan across scratch-buffer boundaries.
+    float2 g = load_pair(carry, h * 32 + d);
     for (int t = length-1; t >= 0; --t) {
         const int i = t * heads + h;
         const int row = i * 32 + d;
@@ -108,5 +109,5 @@ extern "C" __global__ void gdp_backward(
         store_pair(ddecay, row, make_float2(__fmul_rn(g.x, prev.x), __fmul_rn(g.y, prev.y)));
         g = scale(g, decay[i]);
     }
-    if (use_initial) store_pair(dinitial, h * 32 + d, g);
+    store_pair(carry, h * 32 + d, g);
 }

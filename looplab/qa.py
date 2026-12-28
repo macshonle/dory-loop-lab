@@ -70,6 +70,11 @@ def sample_indices(rows, per_task):
 def check_run(folder, tiny):
     summary = json.loads((folder / "summary.json").read_text(encoding="utf8"))
     cfg = summary["config"]
+    if cfg.get("task") == "ptc-train-v1":
+        from .ptc_train import check_summary
+
+        check_summary(summary, tiny)
+        return summary
     source = {
         name: digest(Path(__file__).with_name(name))
         for name in ("train.py", "backbone.py", "updates.py")

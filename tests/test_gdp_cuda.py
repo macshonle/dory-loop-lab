@@ -128,7 +128,8 @@ class GDPCudaTest(unittest.TestCase):
             return torch.randn(*shape, device="cuda", generator=rng)
 
         # Revisit a shape with new data to catch stale outputs or state.
-        for t, h in ((1, 4), (7, 4), (7, 4), (8, 96), (64, 96), (65, 96)):
+        for t, h in ((1, 4), (7, 4), (7, 4), (8, 96), (64, 96), (65, 96),
+                     (129, 96), (1024, 4)):
             with self.subTest(length=t, heads=h):
                 inputs = (
                     rand(1, t, h, 64) / 64,
@@ -140,7 +141,7 @@ class GDPCudaTest(unittest.TestCase):
                 if t == 8:
                     inputs[-1].zero_()
                     inputs[0][:, 0].fill_(-1.0)
-                if t == 65:
+                if t >= 65:
                     inputs += (rand(h, 32, 64),)
                 for x in inputs:
                     x.requires_grad_()

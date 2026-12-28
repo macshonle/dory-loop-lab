@@ -49,33 +49,35 @@ class _Recurrence(torch.autograd.Function):
     @once_differentiable
     def backward(ctx, dy):
         q, k, v, decay, beta, history = ctx.saved_tensors
-        dq = torch.empty_like(history)
-        dk_write = q.new_empty((*v.shape, 64))
-        dk_read = torch.empty_like(dk_write)
-        dv = torch.empty_like(v)
-        ddecay = torch.empty_like(history)
-        dbeta = torch.empty_like(v)
-        dinitial = q.new_empty((q.size(2), 32, 64)) if ctx.has_initial else None
-        _launch(
-            "gdp_backward", q, k, v, decay, beta, history, dy.resolve_neg().contiguous(),
-            dq, dk_write, dk_read, dv, ddecay, dbeta,
-            dinitial if ctx.has_initial else q, q.size(1), int(ctx.has_initial),
-        )
-        # Leave the broadcast-gradient reductions to PyTorch. Combining the
-        # key terms before summing across value channels changes rounding.
-        return (
-            dq.sum(-2),
-            dk_write.sum(-2) + dk_read.sum(-2),
-            dv,
-            # For very small head counts ATen picks a different reduction
-            # tree if time is included in the outer dimensions.
-            ddecay.sum((-2, -1)) if q.size(2) == 96 else torch.stack(
-                [x.sum((-2, -1)) for x in ddecay.unbind(1)], 1
-            ),
-            dbeta.sum(-1, keepdim=True),
-            dinitial,
-            None,
-        )
+        dy = dy.resolve_neg().contiguous()
+        carry = q.new_zeros((q.size(2), 32, 64))
+        grads = [torch.empty_like(x) for x in (q, k, v, decay, beta)]
+        dq, dk, dv, ddecay, dbeta = grads
+        # Bound unreduced derivatives to 384 MiB at 96 heads. Only the
+        # recurrent adjoint crosses chunks. Each time slice is contiguous
+        # because training requires batch one.
+        for end in range(q.size(1), 0, -64):
+            start = max(0, end - 64)
+            s = (slice(None), slice(start, end))
+            query = torch.empty_like(history[s])
+            write = q.new_empty((*v[s].shape, 64))
+            read = torch.empty_like(write)
+            retention = torch.empty_like(query)
+            rate = torch.empty_like(v[s])
+            _launch(
+                "gdp_backward", q[s], k[s], v[s], decay[s], beta[s], history[s],
+                dy[s], query, write, read, dv[s], retention, rate, carry, end - start,
+            )
+            # Reduce the key terms independently, in the reference order.
+            dq[s] = query.sum(-2)
+            dk[s] = write.sum(-2) + read.sum(-2)
+            # At small head counts ATen changes its tree with outer size.
+            ddecay[s] = retention.sum((-2, -1)) if q.size(2) == 96 else torch.stack(
+                [x.sum((-2, -1)) for x in retention.unbind(1)], 1
+            )
+            dbeta[s] = rate.sum(-1, keepdim=True)
+            del query, write, read, retention, rate
+        return *grads, carry if ctx.has_initial else None, None
 
 
 def recurrence(q, k, v, decay, beta, initial=None):
@@ -95,8 +97,8 @@ def recurrence(q, k, v, decay, beta, initial=None):
     ):
         raise ValueError("Expected FP32 Dory GDP inputs, batch <= 8 and length <= 1024")
     save = torch.is_grad_enabled() and any(x.requires_grad for x in inputs)
-    if save and (b != 1 or t > 65):
-        raise ValueError("GDP gradients require batch one and at most 65 inputs")
+    if save and b != 1:
+        raise ValueError("GDP gradients require batch one")
     tensors = [x.resolve_neg().contiguous() for x in inputs]
     if initial is None:
         tensors.append(None)
