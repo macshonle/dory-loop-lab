@@ -44,31 +44,32 @@ Joint State and Weight Adaptation in\\[3pt]
 Looped Dory 2.0 4B and Single-Pass Qwen3.5-4B\par}
 \end{center}
 
-% evidence: R05:10,88-92 R06:13-38,325-341 R07:17-21,84-101 R08:125-155
+% evidence: R05:10,88-92,229-245 R06:13-38,325-341 R07:17-21,84-101 R08:125-155
 \begin{abstract}
 \noindent
 Training a language model to write programs can impair its ability
-to predict ordinary text. A lower learning rate can limit that loss
-but leave the model prone to programming errors. We studied two
-models whose recurrent layers carry information from token to
-token. Dory 2.0 4B repeatedly applies a shared block of layers to
-each token. Qwen3.5-4B traverses its layers once. We trained the
-initial states of the recurrent layers and low-rank updates to the
-weights, separately and together.
-% evidence: R05:235-245 R07:19-21,146-155 R08:5-20,26-34,125-155
-On 80 dependency graphs, raising only the learning rate for
-Qwen's initial states during joint training increased the number of
-correct programs from 54 to 74 in one run and from 31 to 78 in the other.
-Both runs now surpassed the best score for either component alone
-(65). Dory showed the same pattern (79 and 76 versus 71).
+to predict ordinary text. We measured both outcomes in each run
+by executing the model's programs on new software dependency graphs
+and tracking the change in text prediction loss.
+Dory 2.0 4B loops through a shared block of layers for each token.
+Qwen3.5-4B traverses its layers once. Both carry a recurrent state
+from token to token. We trained the initial states and low-rank
+weight updates separately and together.
+% evidence: R05:235-245 R07:19-21,84-101,146-155 R08:5-20,26-34,125-155
+To preserve text prediction during joint training, we used a low
+learning rate for Qwen's initial states. Both runs passed our text
+checks, but neither matched the best single component on 80 graphs.
+Raising only the state learning rate increased the number of
+correct programs from 54 to 74 in one run and from 31 to 78 in
+the other. Both now exceeded the best score for either component
+alone (65), though only one still passed both text checks.
+Dory also benefited from joint training (79 and 76 versus 71).
 % evidence: R05:88-92,126-128 R08:5-20,125-155,260-271,280-281
-Only one of these Qwen runs also met our retention criteria for
-text prediction and queries with the answer supplied. On separate
-tool tasks, Qwen with weight updates alone passed 92 of 172 trials,
-including every trial either joint model passed. Only Dory showed
-a clear benefit from joint training at text positions 257--512.
-Varying the two learning rates independently revealed a benefit on
-graphs that had initially appeared to require looping.
+On other tool tasks, Qwen with weight updates alone passed 92 of
+172 trials, including every trial either joint model passed.
+Only Dory showed a clear benefit from joint training at text
+positions 257--512. Choosing a rate to preserve text prediction
+had masked a graph advantage shared by both models.
 \end{abstract}
 
 \section{Introduction}
