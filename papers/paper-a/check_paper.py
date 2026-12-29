@@ -448,8 +448,58 @@ def thinking_curve(source):
     return curve, mac
 
 
-def thinking_results(source):
+def claim_numbers(body, key, expected):
+    """Check a marked paragraph without coupling verification to its prose or heading."""
+    paragraphs = re.findall(
+        rf"(?ms)^% claim: {re.escape(key)}\n(.*?)(?=\n\n|^% |^\\end|\Z)", body
+    )
+    require(len(paragraphs) == 1, f"Expected one claim: {key}")
+    actual = [value(v) for v in LITERAL.findall(measurements(paragraphs[0]))]
+    require(actual == expected, f"Check {key} numbers {actual} against {expected}")
+
+
+def join_results(body):
+    """Bound the overlap from margins and separate normal returns from passes."""
+    split = {r[0]: r for r in markdown_rows(PRIMARY, 137, 143)}
+    normal = {r[0]: int(r[2]) for r in markdown_rows("TRIAL-AUDIT", 33, 39)}
+    tail = "K2-as-K4-tail"
+    models = ("K2", "K4", tail)
+    n = 40
+    # Each correct reachability program necessarily returned normally.
+    require(
+        f"Each family has {n} graphs" in report(PRIMARY)[132]
+        and all(split[m][2] == f"{n} / 0" for m in models),
+        "Cannot infer normal join returns without perfect reachability",
+    )
+    k2, k4 = (int(split[m][3].split()[0]) for m in models[:2])
+    before, after, shortcut = (int(split[m][4].split()[0]) for m in models)
+    require(before == shortcut == 0, "Check K2 and Tail join baselines")
+    min_overlap = max(0, after - (n - k2))
+    claim_numbers(
+        body, "joins", [n, n, k2, n, before, n, k4, n, after, n, after, min_overlap]
+    )
+    claim_numbers(
+        body,
+        "returns",
+        [n, normal[tail], normal[tail] - n, normal["K4"] - n, normal["K4"], after],
+    )
+    trace = report("TRIAL-AUDIT")[43]
+    require(
+        f"on {after - 1} items" in trace and "Another 1 failed parsing" in trace,
+        "Check K2 argument errors among K4 join gains",
+    )
+    p = exact_p(after, 0).quantize(Decimal("0.000001"))
+    claim_numbers(body, "arguments", [after - 1, after, after, after, p])
+    claim_numbers(body, "abstract-joins", [k2, n, k4, after, after - 1, after])
+    return {
+        "joins": {str(min_overlap)},
+        "returns": {str(normal[m] - n) for m in (tail, "K4")},
+    }
+
+
+def thinking_results(body):
     """Bind the item tests and repeated summary counts to their policies."""
+    source = uncomment(body)
     curve, mac = thinking_curve(source)
     scores = {}
     for block in (markdown_rows(PRIMARY, 403, 417), markdown_rows(PRIMARY, 466, 525)):
@@ -499,95 +549,65 @@ def thinking_results(source):
             )
 
     # Repeated numbers in prose can be individually legal yet reversed.
-    def check_numbers(text, expected, label):
-        actual = [value(v) for v in LITERAL.findall(measurements(text))]
-        require(actual == expected, f"Check {label} numbers {actual}")
-
     g8 = curve["General", 8192][0]
     c8 = curve["Precise coding", 8192][0]
     g32, c32 = (curve[k, 32768][0] for k in ("General", "Precise coding"))
     greedy, k4 = (mac[k, 8192][0] for k in ("Qwen", "K4"))
     q4, d4 = passes("Qwen", "pass@4"), passes("K4", "pass@4")
-    abstract = source.split(r"\end{abstract}")[0].split("On 40 program tasks,")[1]
-    check_numbers(
-        abstract,
-        [
-            greedy,
-            40,
-            8192,
-            g8,
-            40,
-            c8,
-            40,
-            16384,
-            g32,
-            40,
-            c32,
-            40,
-            32768,
-            q4,
-            g32,
-            d4,
-            k4,
-        ],
-        "abstract",
-    )
-    summary = source.split(r"\section{Conclusion}")[1].split(r"\clearpage")[0]
-    check_numbers(
-        summary,
-        [greedy, 40, 8192, g32, 40, c32, 40, 16384, 32768, 4, d4, k4, q4, g32],
+    claim_numbers(body, "abstract", [g32, 40, 16384, 32768])
+    claim_numbers(body, "backend", [greedy, 40, 8192, g8, c8, 4090])
+    claim_numbers(
+        body,
         "conclusion",
+        [greedy, 40, 8192, g32, 40, c32, 40, 16384, 32768, 4, d4, k4, q4, g32],
     )
-    direct = source.split(r"\lead{Direct execution on Qwen.}")[1].split("The Mac's")[0]
     qgreedy = passes("Qwen", "greedy")
-    check_numbers(
-        direct,
-        [qgreedy, 40, q4, 40, 4, g32, 40, qgreedy, 10, q4, 10],
-        "Qwen direct vs thinking",
+    claim_numbers(
+        body, "direct", [qgreedy, 40, q4, 40, 4, g32, 40, qgreedy, 10, q4, 10]
     )
-    methods = source.split(r"\lead{Two model-card presets.}")[1].split(
-        r"\begin{table}"
-    )[0]
+    # The paragraph gives the higher-scoring policy first within each family.
+    strata = []
+    for family, first, second in (
+        ("Store", "pass@4", "thinking"),
+        ("Counterfactual", "pass@4", "thinking"),
+        ("Logic", "thinking", "pass@4"),
+    ):
+        higher = scores[family, "K4", first]
+        lower = scores[family, "K4", second]
+        require(higher > lower, f"Check K4 policy ordering for {family}")
+        strata.extend([higher, 10, lower, 10])
+    require(
+        all(scores["Workflow", "K4", p] == 0 for p in ("pass@4", "thinking")),
+        "Check K4 workflow comparison",
+    )
+    claim_numbers(body, "strata", strata)
     preset_values = re.search(
         r"top-p ([\d.]+), top-k (\d+), .*?temperature ([\d.]+) and presence penalty (\d\.\d).*?temperature ([\d.]+) and presence penalty (\d+)",
         report(THINKING)[79],
     )
     require(preset_values and "seed 421" in report(THINKING)[83], "Check preset source")
-    check_numbers(methods, [*map(value, preset_values.groups()), 421], "Qwen settings")
-    result = source.split(r"\label{tab:thinkingpairs}")[1].split(
-        r"\lead{Pairing checks.}"
-    )[0]
+    claim_numbers(body, "presets", [*map(value, preset_values.groups()), 421])
     general_pair = next(markdown_rows(THINKING, 62, 62))
     require(
-        "gained five and lost one" in report(THINKING)[64]
-        and "gained five and lost one" in result
-        and g32 - c32 == 5 - 1,
+        "gained five and lost one" in report(THINKING)[64] and g32 - c32 == 5 - 1,
         "Check general vs precise coding discordances",
     )
-    check_numbers(
-        result,
-        [k4, 40, g32, 40, value(general_pair[5]), 32768, exact_p(5, 1)],
-        "thinking comparisons",
+    claim_numbers(
+        body,
+        "thinking-pairs",
+        [k4, 40, g32, 40, value(general_pair[5]), 32768, 5, 1, exact_p(5, 1)],
     )
-    plateau = source.split(r"\lead{All recovered passes were joins.}")[1].split(
-        r"\begin{table}"
-    )[0]
-    check_numbers(
-        plateau, [40, 16384, g32, 10, c32, 10, 32768, 16384, 30], "join subtotals"
-    )
-    checks = source.split(r"\lead{Pairing checks.}")[1].split(r"\newpage")[0]
+    claim_numbers(body, "plateau", [40, 16384, g32, 10, c32, 10, 32768, 16384, 30])
     tokens = [value(r[6]) for r in markdown_rows(THINKING, 13, 22) if r[1] == "All /40"]
     require(
         tokens[0] == tokens[1] == value(next(markdown_rows(PRIMARY, 414, 414))[6]),
         "Thinking prompt tokens",
     )
-    check_numbers(checks, [tokens[0], k4], "A4 pairing checks")
-    greedy_text = source.split(
-        r"\lead{A closed thinking span can still yield a failed program.}"
-    )[1].split(r"\newpage")[0]
+    claim_numbers(body, "pairing", [tokens[0], k4])
     other = k4 - scores["Logic", "K4", "thinking"]
-    check_numbers(
-        greedy_text,
+    claim_numbers(
+        body,
+        "greedy",
         [
             mac["K2", 4096][0],
             mac["K4", 4096][0],
@@ -606,7 +626,6 @@ def thinking_results(source):
             greedy,
             exact_p(other, greedy),
         ],
-        "Mac thinking and non-join test",
     )
     return 2
 
@@ -657,7 +676,9 @@ def evidence(source):
     require(
         len(groups) // 2 == body.count("% evidence:"), "Malformed evidence annotation"
     )
-    checked = tests = intervals = 0
+    derived = join_results(body)
+    tests = 1  # K2 vs K4 on joins, recomputed in join_results.
+    checked = intervals = 0
     used = set()
     for specs, raw in zip(groups[1::2], groups[2::2], strict=True):
         used.update(spec.split(":")[0] for spec in specs.split())
@@ -676,6 +697,9 @@ def evidence(source):
             intervals += 1
         tests += paired_tests(block, records)
         available = set(LITERAL.findall(records))
+        for key, counts in derived.items():
+            if f"% claim: {key}\n" in raw:
+                available.update(counts)
         # Accept conventional leading zeros and thousands separators. Rounding
         # is limited to reported probabilities and elapsed seconds.
         normalized = {s.replace(",", "").lstrip("+") for s in available}
@@ -703,7 +727,7 @@ def evidence(source):
             checked += 1
     require(used == SOURCES, f"Missing sources {SOURCES - used}")
     score_tables(uncomment(body))
-    tests += thinking_results(uncomment(body))
+    tests += thinking_results(body)
     hashes = identities(uncomment(body))
     print(
         f"Verified {checked} literals in {len(groups) // 2} blocks, {tests} exact paired tests, "

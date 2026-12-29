@@ -52,6 +52,11 @@ The scripts use the pinned [report tree](https://github.com/macshonle/dory-loop-
 
 Each `% evidence:` line names the report excerpts for the block up to the next annotation. Ranges are one-based and inclusive. For example, `LIFTED-CAPS-V1:27-31,303` selects lines 27 through 31 and line 303.
 
+Some passages also carry a `% claim:` marker. The checker uses these markers to verify the order of numbers independently of the printed headings. Two comparisons in Section 3 follow from the margins in the [graph results](../../reports/LIFTED-CAPS-V1.md) and [execution audit](trial-audit.md).
+
+- K2 missed four written joins, so at least seven of K4's eleven new program successes were questions K2 answered correctly in writing. This is a lower bound on the overlap.
+- K4 and Tail each solved every reachability task. Subtracting those 40 successful executions from each model's normal returns gives 14 completed joins for K4 and 28 for Tail. Of those, K4 solved 11 and Tail solved none.
+
 The default check validates TeX structure, references, cited keys, the exact prompt and vector files. `--sources` checks numerical literals, signed interval pairs if present, model revisions and SHA-256 identifiers. It checks the supplied, one-shot, graph and schedule tables by row and column, matches each A4 comparison to its ordered policy pair and recomputes the exact two-sided tests in `\paired` cells. For the thinking comparison it verifies the report commit, the SHA-256 of the committed Markdown, the inference seal and the two published replay digests. It reconciles stratum totals, cap counts, closures, outcomes and the signed comparisons at both cutoffs. The budget figure carries both source revisions and has a pinned PDF digest. The optional archive check verifies the original Mac journal and trial digests by job. Probabilities and elapsed seconds may be rounded to the displayed precision. Reviewers should still check the meaning of each comparison. The reports contain aggregate results. Checking the ledger does not rerun the independent CPU grading passes.
 
 `--build` checks the final TeX and BibTeX logs and reads the PDF to verify its page count, text and identifiers. For a visual check, run the following from the root.
