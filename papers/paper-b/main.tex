@@ -44,17 +44,20 @@ Joint State and Weight Adaptation in\\[3pt]
 Looped Dory 2.0 4B and Single-Pass Qwen3.5-4B\par}
 \end{center}
 
-% evidence: R05:10,88-92,229-245 R06:13-38,325-341 R07:17-21,84-101 R08:125-155
+% evidence: R03:265-268 R05:10,29,88-92,229-245 R06:13-38,325-341 R07:17-21,84-101 R08:125-155
 \begin{abstract}
 \noindent
 Training a language model to write programs can impair its ability
-to predict ordinary text. We measured both outcomes in each run
-by executing the model's programs on new software dependency graphs
-and tracking the change in text prediction loss.
-Dory 2.0 4B loops through a shared block of layers for each token.
-Qwen3.5-4B traverses its layers once. Both carry a recurrent state
-from token to token. We trained the initial states and low-rank
-weight updates separately and together.
+to predict ordinary text. We ran each model's programs on new
+software dependency graphs and measured the change in text prediction
+loss. Dory 2.0 4B loops through a shared block for each token.
+\mbox{Qwen3.5-4B} traverses its layers once. In both models, recurrent
+layers carry information from token to token. A layer's initial
+state is what it holds before the first token. Learning that state
+can guide early predictions, but its influence may fade.
+A low-rank weight update adds the product of two small matrices
+to a layer's weights, changing how it processes every token.
+We tested whether the two methods work better together.
 % evidence: R05:235-245 R07:19-21,84-101,146-155 R08:5-20,26-34,125-155
 To preserve text prediction during joint training, we used a low
 learning rate for Qwen's initial states. Both runs passed our text
@@ -82,33 +85,27 @@ it succeeded on just 2. A multiple-choice test on the same records
 would have suggested an improvement, from 80 to 84 correct answers.
 
 % evidence: R03:265-268 R05:10 R06:26-38,186-190,261-266 R07:17-21
-That run changed only the initial states of Qwen's recurrent layers.
-Each layer summarizes the tokens it has read, starting from zero
-at the beginning of a sequence. Learning a different starting
-state can influence early predictions, but the effect may fade
-as the sequence grows. A low-rank update to the weights acts at
-every token. We study when the two updates are \emph{complementary},
-meaning that training them together improves on each trained alone.
+In that run we trained only the initial states of Qwen's recurrent
+layers, which normally start at zero. As the layers read new tokens,
+they can overwrite this learned information. Low-rank weight updates
+continue to act even then. We call the methods \emph{complementary}
+on a task if training them together improves on each trained alone.
 
 % evidence: LIT:1-2 R06:26-38,186-206,338-341 R07:124-129
-The choice of comparison matters. On Qwen3.5-4B, \citet{s0}
-reported a 10.8 percentage point advantage for learned states over
-low-rank attention updates on HumanEval. On our tool tasks, low-rank
-feed-forward updates outperformed learned states. Changing the task
-and supervision along with the placement of the updates makes it
-hard to isolate the cause. A related study found that updating
-recurrent weights hurt sequential \mbox{Qwen3.5-0.8B} but helped a
-parallel hybrid \citep{placement}.
+On Qwen3.5-4B, \citet{s0} reported a 10.8 percentage point advantage
+for learned states over low-rank attention updates on HumanEval.
+In our tool tasks, low-rank feed-forward updates outperformed learned
+states. The task and supervision changed along with the placement
+of the updates. \citet{placement} also found that updating recurrent
+weights hurt sequential \mbox{Qwen3.5-0.8B} but helped a parallel hybrid.
 
 % evidence: R03:265-268 R05:10,88-92,126-128,229-245 R06:26-38,186-206,235-245 R07:17-21,146-155 R08:125-140,152-155,280-281
-We therefore compare the two methods and their combination within
-each model. On programs that identify the owners of a software
-package's dependencies, we first saw a benefit from combining the
-methods in Dory. Dory reuses each learned initial state on every
-pass through its shared block. That made looping a plausible
-explanation. Yet single-pass Qwen also benefited when we raised
-the state learning rate from \rate{3}{-6} to \rate{1}{-5} and held
-the weight rate at \rate{1}{-4}.
+We first observed complementarity in Dory on programs that identify
+the owners of software dependencies. Dory reuses each learned initial
+state on every pass through its shared block, making looping a plausible
+explanation. Yet single-pass Qwen also benefited when we raised the
+state learning rate from \rate{3}{-6} to \rate{1}{-5} and held the
+weight rate at \rate{1}{-4}.
 
 % evidence: R05:14-41,88-110,172-196,229-245 R07:84-114 R08:125-155
 Both models saw similar queries in training, so we distinguish new
