@@ -6,11 +6,15 @@ import re
 import subprocess
 from decimal import Decimal
 from functools import cache
+from hashlib import sha256
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DORY = "c29c46317d596816557f8a3175d34817e06d81cd"
 QWEN = "f014fe58941e91ed9a9f40983e79ec1e04def452"
+REVIEW = "172c06826ee7c41f6e608ba8d1e2dfd44bf80ee3"
+REVIEW_CODE = "797ca91e305fc09c23bcfa1c9ae158701777a738"
+REVIEW_SHA = "ca331bc27d0e1a4eba8595e549ad92c2d7e331c33aa62e5d5f3f7e69915f0d32"
 REPORTS = {
     "R03": (DORY, "RAZER-UPDATE-03"),
     "R04": (DORY, "RAZER-UPDATE-04"),
@@ -20,13 +24,21 @@ REPORTS = {
     "R07": (QWEN, "RAZER-UPDATE-07"),
     "S": (QWEN, "RAZER-UPDATE-07-SPACING"),
     "U": (QWEN, "RAZER-UPDATE-07-SPACING-UNIFORM"),
+    "R08": (REVIEW, "RAZER-UPDATE-08"),
 }
 FIGURES = {
     "prefill": ("R05",),
-    "context": ("R05", "R06"),
-    "rates": ("R06", "R07"),
-    "transfer": ("R04", "R05", "R06", "R07", "S", "U"),
+    "context": ("R05", "R08"),
+    "rates": ("R06", "R07", "R08"),
+    "transfer": ("R04", "R05", "R06", "R07", "S", "U", "R08"),
 }
+FIGURE_SHA = {
+    "prefill": "82c98f73e3335458637a8d01071501b40c9786e0e2214dc8945bc0efd20bce20",
+    "context": "03ce03286ccce4eaf62714c298bc688d91435c9ae35115f75f21a54cfac88068",
+    "rates": "a7af2c10d651a613b0e140deee711151f7206c6a417815c5bbe85e49867670a4",
+    "transfer": "393baa159d655238596b7eae07b7c62cc1bbc080a6d7d9b7d737e3d0bbe6c3a7",
+}
+OUT_OF_SCOPE = re.compile(r"\b(?:A3|HATEOAS)\b", re.IGNORECASE)
 
 
 def location(key):
@@ -85,6 +97,7 @@ def bibliography():
 def structure(source):
     text = uncomment(source)
     balanced(text, "main.tex")
+    require(not OUT_OF_SCOPE.search(text), "Out-of-scope interface results")
     stack = []
     for op, env in re.findall(r"\\(begin|end)\{([^}]+)\}", text):
         if op == "begin":
@@ -108,7 +121,7 @@ def structure(source):
     require(
         re.findall(r"\\bibliography\{([^}]+)\}", text) == ["../refs"], "Use ../refs"
     )
-    for rev, macro in ((DORY, "ctrl"), (QWEN, "peer")):
+    for rev, macro in ((DORY, "ctrl"), (QWEN, "peer"), (REVIEW, "review")):
         require(f"/blob/{rev}/reports/" in text, "Missing pinned report URL")
         linked = set(re.findall(r"\\" + macro + r"\{([\w-]+)\}", text))
         require(
@@ -129,6 +142,10 @@ def structure(source):
             all(location(k).encode() in pdf for k in keys),
             f"Check provenance in {path}",
         )
+        require(
+            sha256(pdf).hexdigest() == FIGURE_SHA[Path(path).stem],
+            f"Unexpected vector figure contents in {path}",
+        )
     print(
         f"{len(cited)} citations, {len(labels)} labels, {len(figures)} vector figures"
     )
@@ -143,9 +160,17 @@ def report(key):
         return [
             re.sub(r"\(https?://[^)]+\)", "", line) for line in entries.splitlines()
         ]
-    return subprocess.check_output(
-        ["git", "show", location(key)], cwd=ROOT, encoding="utf-8"
-    ).splitlines()
+    data = subprocess.check_output(["git", "show", location(key)], cwd=ROOT)
+    if key == "R08":
+        require(sha256(data).hexdigest() == REVIEW_SHA, "Check review report digest")
+        history = subprocess.check_output(
+            ["git", "rev-parse", f"{REVIEW}^", f"{REVIEW_CODE}^"], cwd=ROOT, text=True
+        )
+        require(
+            history.splitlines() == [REVIEW_CODE, QWEN],
+            "Review and implementation commits",
+        )
+    return data.decode("utf-8").splitlines()
 
 
 def excerpt(spec):
@@ -184,9 +209,15 @@ def measurements(raw):
     clean = uncomment(raw).replace(r"\%", "%").replace(r"\(", "").replace(r"\)", "")
     clean = PIN.sub("", clean)
     clean = re.sub(r"\\(?:sci|rate)\{([\d.]+)\}\{(-?\d+)\}", r"\1e\2", clean)
-    clean = re.sub(r"\\(?:label|ref|cite[pt]?|ctrl|peer|href)\{[^}]+\}", "", clean)
+    clean = re.sub(
+        r"\\(?:label|ref|cite[pt]?|ctrl|peer|review|href)\{[^}]+\}", "", clean
+    )
     clean = re.sub(r"\\(?:begin\{tabular\*?\}|cmidrule|includegraphics).*", "", clean)
     clean = re.sub(r"\\multicolumn\{\d+\}|\\times\s*", " ", clean)
+    clean = re.sub(r"\\renewcommand\{\\arraystretch\}\{[\d.]+\}", "", clean)
+    clean = re.sub(
+        r"\\(?:setlength|addtolength)\{\\\w+\}\{[+-]?[\d.]+[a-z]+\}", "", clean
+    )
     clean = re.sub(
         r"\b(?:Dory 2\.0 4B|Qwen3\.5-(?:4|0\.8)B|B5\.\d[a-b]?|LOGIC-V2|SHA-256)\b",
         "",
@@ -252,11 +283,58 @@ def check_test(cell, counts, reported=None):
     return w - lost
 
 
+def review_test(cell, reported):
+    """Read a review 'W/L (p)' cell and check the two rounded probabilities."""
+    source_pair = re.fullmatch(rf"(\d+)/(\d+) \(({NUMBER})\)", reported)
+    require(source_pair, f"Missing review test: {reported}")
+    exact_test(int(source_pair[1]), int(source_pair[2]), source_pair[3])
+    return check_test(cell, f"{source_pair[1]}/{source_pair[2]}")
+
+
 def graph_tables(source):
     graph = list(tex_rows(source, "graphs"))
     items = list(tex_rows(source, "items"))
+    # The review adds a second Dory D and two higher-rate Qwen Joint fits.
+    # Only the earlier runs have per-hop margins and per-procedure subtotals.
+    require(len(graph) == 17, "Check LOGIC-V2 rows")
+    dory = row("R08", 30)
+    arm, total, reach, join = dory[:4]
+    extra = graph.pop(3)
+    caps = sum(int(row("R08", i)[2]) for i in (422, 424))
+    require(
+        arm == "D422"
+        and extra[:7] == ["", "D 422", reach, join, total, str(caps), "S0"]
+        and int(total) == int(reach) + int(join),
+        f"Check D422 LOGIC-V2 {extra}",
+    )
+    # The source reports S0 vs D422, the manuscript reports D422 vs S0.
+    reversed_test = re.sub(r"^(\d+)/(\d+)", r"\2/\1", row("R08", 47)[4])
+    review_test(extra[7], reversed_test)
+    for i, cells in enumerate(graph[-2:]):
+        r = row("R08", 135 + i)
+        group = row("R08", 209 + i * 5)
+        require(
+            cells[0] == ("1e-5" if i == 0 else "")
+            and group[0] == f"{r[0]} vs Frozen"
+            and cells[1:7]
+            == [f"Joint {421 + i}", *r[6:9], row("R08", 237 + i * 2)[2], "Frozen"]
+            and int(r[6]) + int(r[7]) == int(r[8]),
+            f"Check Qwen Joint LOGIC-V2 {cells}",
+        )
+        review_test(cells[-1], group[2])
+    # Check the updated seed and rate labels, then restore the historical
+    # table names for comparison with the original breakdowns.
+    del graph[-2:]
+    for idx, current, historical in (
+        (2, ["", "D 421"], ["", "D"]),
+        (6, ["1e-4", "S0"], ["Common", "S0"]),
+        (11, ["", "S0 3e-6"], ["Lower S0", "S0 3e-6"]),
+        (12, ["3e-6", "Joint 421"], ["", "Joint 421"]),
+    ):
+        require(graph[idx][:2] == current, f"Check seed and rate on {current}")
+        graph[idx][:2] = historical
     require(len(items) == 10, "Check item test rows")
-    tests = 0
+    tests = 3
     for n, (cells, key, i) in enumerate(
         zip(
             graph,
@@ -268,8 +346,8 @@ def graph_tables(source):
         if key == "R05":
             name, _, _, _, _, total, reach, join, result = row(key, i)
             caps = row(key, i + 12)[2]
-            # Every reach group ties. Hop totals therefore suffice for signs
-            # against S0, but cannot recover individual joint/S0 overlaps.
+            # Independently infer grouped signs from the shared reachability
+            # ceiling and the original per-hop totals.
             delta = [
                 a - b for a, b in zip(hop_totals(i + 27), hop_totals(267), strict=True)
             ]
@@ -334,12 +412,11 @@ def graph_tables(source):
         graph_row = row("R05", 242 + n)
         require(net == int(graph_row[5]) - int(graph_row[2]), "Reasoning contrast")
         tests += 1
-    return tests
+    return graph, tests
 
 
-def transfer_subtotals(source):
+def transfer_subtotals(source, graph):
     """Reconcile the mutually exclusive PTC strata to the main text and tables."""
-    graph = list(tex_rows(source, "graphs"))
     rows = list(tex_rows(source, "subtotals"))
     for n, (cells, model) in enumerate(zip(rows, graph, strict=True)):
         require(cells[:2] == model[:2], f"PTC model order {cells}")
@@ -405,66 +482,120 @@ def transfer_subtotals(source):
                 and list(map(int, r[2:5])) == [dev, catalog + held, total],
                 f"Qwen follow-up {cells}",
             )
-    section = measurements(
-        source.split(r"\section{New instances", 1)[1].split(r"\newpage", 1)[0]
-    )
-    # A block can contain multiple correct counts in the wrong order. Match
-    # each headline breakdown to the corresponding rows of Tables 5 and 10.
-    _, overview, dory, qwen = section.split(r"\lead{")
+    return rows
 
-    def integers(block):
-        return [int(x) for x in LITERAL.findall(block) if x.isdigit()]
 
-    scores = [int(r[-1]) for r in rows]
-    graphs = [int(graph[i][4]) for i in (3, 4, 1)]
-    held = [int(r[5]) + int(r[6]) for r in rows[2:5]]
-    require(
-        integers(overview)[:7] == graphs + [40] + held, "Instance and procedure results"
+def review_tables(source):
+    """Reconcile each R08 W/L, p with its row and column, then with margins."""
+    dory = {r[0]: r for r in (row("R08", i) for i in range(28, 33))}
+    qwen = {r[0]: r for r in (row("R08", i) for i in range(129, 137))}
+    diagnostics = {r[0]: r for r in (row("R08", i) for i in range(178, 186))}
+    for name, r in dory.items():
+        require(
+            int(r[1]) == int(r[2]) + int(r[3])
+            and int(r[4]) == int(r[5]) + int(r[6]) + int(r[9])
+            and int(r[6]) == int(r[7]) + int(r[8]),
+            f"Dory subtotals: {name}",
+        )
+    for name, r in qwen.items():
+        diag = diagnostics[name]
+        require(
+            int(r[8]) == int(r[6]) + int(r[7])
+            and r[2] == diag[1]
+            and int(diag[8]) == int(diag[1]) + int(diag[6]) - int(diag[7]),
+            f"Qwen subtotals: {name}",
+        )
+    for name in ("J421", "J422"):
+        require(diagnostics[name][2:8] == ["0"] * 6, f"Spacing edit on {name}")
+
+    # Source tables use the same ordered contrast list within each backbone.
+    # Each column below names (first report line, index within that row).
+    def contrasts(label, n, blocks, models=None, margins=None):
+        rows = list(tex_rows(source, label))
+        require(len(rows) == n * len(blocks), f"Missing rows in {label}")
+        tests = 0
+        for index, (name, *cells) in enumerate(rows):
+            block, offset = divmod(index, n)
+            for col, (cell, (start, column)) in enumerate(
+                zip(cells, blocks[block], strict=True)
+            ):
+                ref = row("R08", start + offset)
+                require(
+                    ref[0] == name,
+                    f"Review {label} comparison {name} at {start + offset}",
+                )
+                net = review_test(cell, ref[column])
+                if margins is not None:
+                    left, right = name.split(" vs ")
+                    i = margins[col]
+                    scores = diagnostics if i is None else models
+                    i = 8 if i is None else i
+                    require(
+                        net == int(scores[left][i]) - int(scores[right][i]),
+                        f"Check {name} marginal difference in {label}, column {col + 1}",
+                    )
+                tests += 1
+        return tests
+
+    def cols(start, first, last):
+        return [(start, i) for i in range(first, last + 1)]
+
+    # All reachability comparisons tie, so the overall graph test is also
+    # the join-only test, both on items and on net changes by hop count.
+    for i in range(40, 48):
+        name, total, reach, join, grouped, by_hop = row("R08", i)
+        require(
+            reach == "0/0 (1)" and total == join and grouped == by_hop,
+            f"Reach and join decomposition for {name}",
+        )
+    group_starts = (70, 83, 99, 112)
+    tests = contrasts(
+        "dorygroups", 8, [[(40, 4), *((start, 1) for start in group_starts)]]
     )
-    prompts, trials, dev, evaluation, catalog, lookups, flows = integers(overview)[7:]
-    require(
-        trials == dev + evaluation == dev + catalog + lookups + flows
-        and lookups + flows == 40
-        and f"{prompts} saved responses per endpoint" in report("U")[26],
-        "Section 7 denominators",
+    tests += contrasts("subsetgroups", 8, [cols(start, 2, 4) for start in group_starts])
+    tests += contrasts("qgroups", 10, [cols(209, 1, 3)])
+    tests += contrasts(
+        "doryitems", 8, [[(40, 1), *cols(55, 1, 4)]], dory, [1, 4, 6, 9, 10]
     )
-    dory_numbers = integers(dory)
-    require(
-        dory_numbers[:5] == [scores[i] for i in (3, 4, 2, 1, 0)]
-        and dory_numbers[9:13] == [int(rows[3][6]), flows, int(rows[4][6]), flows]
-        and dory_numbers[-2:] == [int(row("R04", i)[1]) for i in (121, 123)],
-        "Dory PTC totals",
-    )
-    store, lookup, flow, _, held_flow, total = map(int, rows[7][2:])
-    require(
-        integers(qwen)[:8]
-        == [total, store, lookup + flow, held_flow, *scores[8:10], *scores[12:14]],
-        "Qwen D decomposition and Joint scores",
-    )
-    abstract = measurements(
-        source.split(r"\begin{abstract}")[1].split(r"\end{abstract}")[0]
-    )
-    graph_scores = [int(graph[i][4]) for i in (8, 9, 5, 12, 13)]
-    common1, common2, frozen, lower1, lower2 = graph_scores
-    require(
-        integers(abstract)
-        == [
-            graphs[0],
-            graphs[1],
-            80,
-            graphs[2],
-            40,
-            *held,
-            common1,
-            common2,
-            422,
-            common2 - frozen,
-            frozen,
-            lower1,
-            lower2,
-        ],
-        "Check abstract comparisons",
-    )
+    tests += contrasts("qitems", 10, [cols(161, 1, 4)], qwen, [2, 8, 9, None])
+    tests += contrasts("qsubitems", 10, [cols(196, 1, 4)], qwen, [4, 5, 6, 7])
+
+    pointer_rows = list(tex_rows(source, "pointers"))
+    for cells, i in zip(pointer_rows, range(435, 443), strict=True):
+        r = row("R08", i)
+        require(
+            len(cells) == 9
+            and cells[:4] == r[:4]
+            and cells[5:7] == r[5:7]
+            and LITERAL.findall(cells[8]) == LITERAL.findall(r[10]),
+            f"Check pointer scores and signed margin interval for {r[0]}",
+        )
+        for index in (4, 7):
+            require(
+                review_test(cells[index], r[index])
+                == int(r[index - 1]) - int(r[index - 2]),
+                f"Check pointer discordances {r[0]}",
+            )
+            tests += 1
+    # The new four-hop panel adds questions only to the four-hop half of
+    # the mixed panel. Its scores and discordances must reconstruct exactly.
+    first, extra, combined = pointer_rows[-3:]
+    for i in (1, 2, 3, 5, 6):
+        require(int(first[i]) + int(extra[i]) == int(combined[i]), "Four-hop totals")
+    for i in (4, 7):
+        for j in (1, 2):
+            a, b, c = (int(PAIR.fullmatch(r[i])[j]) for r in (first, extra, combined))
+            require(a + b == c, "Four-hop discordances")
+
+    d = dory["D422"]
+    require("84/84 A1" in report("R08")[377], "D422 retention result")
+    expected = [["Dory D422", row("R08", 376)[1], d[9], d[5], d[6], d[4], d[1], "84"]]
+    for name in ("J421", "J422"):
+        r = qwen[name]
+        dev = int(r[2]) - int(r[3]) - int(r[4])
+        expected.append([f"Qwen {name}", r[1], r[4], str(dev), r[3], r[2], r[8], r[9]])
+    require(list(tex_rows(source, "review")) == expected, "Review program subtotals")
+    return tests
 
 
 def score_tables(source):
@@ -531,6 +662,10 @@ def score_tables(source):
             f"Check boundary scores or contrast {line}",
         )
 
+    gate = re.search(
+        r"A1 ≥ (\d+) and both mean drifts ≤ (\+[\d.]+)\.", report("R08")[154]
+    )
+    require(gate, "Missing retention thresholds")
     drift = []
     for name, rate, old, new in (
         ("S0", "1e-4", 338, None),
@@ -538,14 +673,27 @@ def score_tables(source):
         ("S0", "3e-6", None, 99),
         ("D", "---", None, 97),
         ("Joint 421", "1e-4", 340, None),
+        ("Joint 421", "1e-5", None, 152),
         ("Joint 421", "3e-6", None, 100),
         ("Joint 422", "1e-4", 341, None),
+        ("Joint 422", "1e-5", None, 153),
         ("Joint 422", "3e-6", None, 101),
     ):
         if old:
             a1 = row("R06", old - 72)[3]
             bare = row("R06", old)[4]
             eot = row("R06", old - 62)[6]
+        elif new in (152, 153):
+            key, _, bare, _, eot = row("R08", new)
+            r = row("R08", new - 17)
+            a1 = r[9]
+            clears = int(a1) >= int(gate[1]) and max(
+                value(x.split()[0]) for x in (bare, eot)
+            ) <= value(gate[2])
+            require(
+                key == r[0] and clears == (key == "J422"),
+                "Check higher-rate Qwen Joint retention gate",
+            )
         else:
             a1 = row("R07", new + 11)[3]
             _, _, bare, _, eot, _ = row("R07", new)
@@ -560,8 +708,9 @@ def score_tables(source):
         )
     check("drift", drift)
 
-    tests = graph_tables(source)
-    transfer_subtotals(source)
+    graph, tests = graph_tables(source)
+    transfer = transfer_subtotals(source, graph)
+    tests += review_tables(source)
 
     # The Dory PTC report supplies W/L only. Derive exact p, without
     # pretending to have independently re-executed the individual scripts.
@@ -597,60 +746,69 @@ def score_tables(source):
         tests += 1
 
     spacing = [row("S", i) for i in (9, 11, 12, 16)]
-    check(
-        "space",
-        [
-            [label, *[r[i] for r in spacing]]
-            for i, label in enumerate(
-                (
-                    "Joint 421, official",
-                    "Joint 421, diagnostic",
-                    "Joint 422, official",
-                    "D, official",
-                ),
-                1,
-            )
-        ],
-    )
+    expected = [
+        [label, *[r[i] for r in spacing]]
+        for i, label in enumerate(
+            (
+                "Joint 421, official",
+                "Joint 421, diagnostic",
+                "Joint 422, official",
+                "D, official",
+            ),
+            1,
+        )
+    ]
+    for i in range(2):
+        r = row("R08", 135 + i)
+        require(r[3] == "0", "Higher-rate Qwen held-out results")
+        expected.append([f"Joint {421 + i}, 1e-5", r[2], r[4], r[4], r[5]])
+    check("space", expected)
+    prose_scores(source, graph, transfer)
     return tests
 
 
 def identities(source):
-    keys = (
-        ("R05", 399),
-        ("R07", 230),
-        ("PACK", 568),
-        ("R07", 231),
-        ("R07", 236),
-        ("R03", 273),
-        ("R04", 357),
-        ("R04", 357),
-        ("R05", 397),
-        ("R06", 371),
-        ("R07", 226),
+    """Check printed model, data, checkpoint, report and code pins in order."""
+
+    def pin(key, line, index=0):
+        return re.findall(r"\b[a-f0-9]{40,64}\b", report(key)[line - 1])[index]
+
+    expected = [
+        pin("R05", 399),
+        pin("R07", 230),
+        pin("PACK", 568),
+        pin("R07", 231),
+        pin("R07", 236),
+        *(pin("R08", line) for line in (488, 489, 490)),
+        pin("R03", 273),
+        pin("R04", 357),
+        pin("R04", 357, 1),
+        pin("R05", 397, -2),
+        pin("R06", 371, -1),
+        pin("R07", 226, -1),
+    ]
+    require(
+        [expected[i] for i in (0, 1, 4, 8)]
+        == [pin("R08", i) for i in (480, 481, 487, 482)]
+        and [pin("R08", 476), pin("R08", 476, 1)] == [QWEN, REVIEW_CODE],
+        "Check common report revisions",
     )
     pins = PIN.findall(source)
-    expected = [
-        re.findall(r"\b[a-f0-9]{40,64}\b", report(key)[line - 1]) for key, line in keys
-    ]
-    for i, (pin, candidates) in enumerate(zip(pins, expected, strict=True)):
-        require(
-            pin in candidates and len(pin) == (64 if i in (2, 3, 4) else 40),
-            f"Check pin {pin}",
-        )
     require(
-        pins[6:8] == expected[6]
-        and pins[8] == expected[8][-2]
-        and pins[9] == expected[9][-1]
-        and pins[10] == expected[10][-1],
-        "Check implementation revisions",
+        pins == [*expected, REVIEW, REVIEW_CODE],
+        "Check model, data, implementation and review pins",
     )
+    for kind, token in re.findall(r"\\(revision|digest)\{([^}]+)\}", source):
+        require(len(token) == (64 if kind == "digest" else 40), f"Check {kind} size")
     return len(pins)
 
 
 def derived(specs, records):
     """Derived quantities absent verbatim from the cited paragraphs."""
     numbers = set()
+    if "R08:" in specs:
+        # A review row's D422/J422 suffix identifies the seed in the prose.
+        numbers.update(re.findall(r"\b[DJL](42[12])\b", records))
     if "R07:" in specs and "1e-5" in records and "3e-4" in records:
         state = min((row("R07", i) for i in range(40, 44)), key=lambda r: value(r[1]))[
             0
@@ -674,72 +832,224 @@ def derived(specs, records):
         numbers.add(str(int(row("R06", 243)[3]) - int(row("R06", 239)[3])))
     if normalize(report("R06")[337]) in records:
         numbers.add(f"{value(row('R06', 338)[4].split()[0]):.1f}")
-    if normalize(report("R05")[269]) in records:
-        for wins, losses, p in graph_bounds():
-            numbers.update((str(wins), str(losses), p))
+    # Dory stores learned state as FP32. A BF16 deployment copy uses two bytes.
+    if normalize(report("R03")[181]) in records:
+        count = int(value(row("R03", 182)[2]))
+        require(count == 11 * 96 * 32 * 64, "Dory state dimensions")
+        numbers.add(str(round(2 * count / 1_000_000)))
+    if normalize(report("R07")[192]) in records:
+        last = int(row("R07", 190)[-1].split()[-1])
+        numbers.add(str(round(last, -2)))
+    for i in (135, 136):
+        if normalize(report("R08")[i - 1]) in records:
+            r = row("R08", i)
+            numbers.add(str(int(r[2]) - int(r[3]) - int(r[4])))
+    if normalize(report("R08")[377]) in records:
+        numbers.add(dory_seed_tests()[0][0])
     return numbers
 
 
-def graph_bounds():
-    """Minimum losses given only totals, then given each hop margin."""
-    joint, state = hop_totals(270), hop_totals(267)
-    net = sum(joint) - sum(state)
-    forced = sum(max(b - a, 0) for a, b in zip(joint, state, strict=True))
-    for lost in (0, forced):
-        won = net + lost
-        yield won, lost, str(exact_probability(won, lost))
+def prose_scores(source, graph, transfer):
+    """Catch swapped arms and seeds even if both values occur in one excerpt."""
+    prose = re.sub(
+        r"\\begin\{(table|figure)\}.*?\\end\{\1\}", "", source, flags=re.DOTALL
+    )
+    sections = [
+        LITERAL.findall(measurements(part)) for part in prose.split(r"\section{")
+    ]
+
+    def sequence(section, expected):
+        numbers = sections[section]
+        require(
+            any(
+                numbers[i : i + len(expected)] == expected for i in range(len(numbers))
+            ),
+            f"Check numeric order in section {section}: {expected}",
+        )
+
+    dory = [row("R08", i) for i in range(28, 33)]
+    qwen = [row("R08", i) for i in range(129, 137)]
+    dg = [dory[i][1] for i in (3, 4, 0)]
+    qg = [qwen[i][8] for i in (6, 7, 2, 1)]
+    qp = [qwen[i][2] for i in (6, 7)]
+    sequence(
+        0,
+        [
+            "80",
+            *dg,
+            "3e-6",
+            "1e-5",
+            "1e-4",
+            qwen[6][0][1:],
+            qwen[7][0][1:],
+            *qg,
+            qwen[7][0][1:],
+            qwen[1][2],
+            "172",
+            *qp,
+            "257",
+            "512",
+        ],
+    )
+    first, second = (row("R08", i) for i in (385, 388))
+    for counts, scores in zip((first, second), dory[1:3], strict=True):
+        require(
+            counts[1] == scores[3]
+            and int(counts[1]) + int(counts[3]) == 40
+            and counts[3] == counts[4]
+            and counts[5] == counts[6]
+            and counts[7:] == ["40", "40"],
+            f"Check join execution and grounding for {scores[0]}",
+        )
+    require(
+        first[3] == first[5] and int(second[3]) - int(second[5]) == 4,
+        "Check earlier undefined-name failures",
+    )
+    sequence(1, ["40", first[3], second[3], dory[3][3], dory[4][3]])
+    sequence(
+        3,
+        [
+            "3e-3",
+            row("R08", 353)[4],
+            row("R08", 355)[4],
+            *LITERAL.findall(row("R08", 360)[1]),
+            "1e-3",
+        ],
+    )
+    sequence(
+        4,
+        [row("R08", i)[4] for i in (271, 270)]
+        + [v for i in (280, 291, 281, 305) for v in LITERAL.findall(row("R08", i)[4])],
+    )
+    sequence(5, ["500", row("R07", 193)[5], "257", "512", row("R07", 192)[5]])
+    sequence(
+        6,
+        [
+            "1e-5",
+            "422",
+            qwen[7][9],
+            "421",
+            qwen[6][9],
+            "84",
+            row("R08", 152)[2].split()[0],
+        ],
+    )
+    mixed, four = row("R08", 439), row("R08", 442)
+    require(mixed[3] == mixed[6] and mixed[1] == four[1], "D422 pointer panels")
+    sequence(
+        6,
+        [
+            row("R08", 440)[1],
+            row("R08", 441)[1],
+            "422",
+            mixed[3],
+            mixed[1],
+            "422",
+            *four[2:4],
+            *four[5:7],
+        ],
+    )
+    sequence(6, [v for r in (mixed, four) for v in LITERAL.findall(r[10])])
+    sequence(7, ["40", "136", "172", "48", "84", "24", "16"])
+    require("136 saved responses per endpoint" in report("U")[26], "PTC denominator")
+    sequence(7, [dory[i][4] for i in (3, 4, 1, 2)])
+    sequence(
+        7,
+        [
+            dory[1][6],
+            dory[2][6],
+            "422",
+            dory[3][6],
+            dory[4][6],
+            *[row("R04", i)[1] for i in (121, 123)],
+        ],
+    )
+    store, lookup, flow, _, held_flow, total = transfer[7][2:]
+    sequence(
+        7,
+        [
+            total,
+            store,
+            str(int(lookup) + int(flow)),
+            held_flow,
+            "1e-5",
+            *qp,
+            "3e-6",
+            transfer[12][-1],
+            transfer[13][-1],
+        ],
+    )
+    sequence(8, [*dg, "1e-4", "1e-5", *qg, qwen[0][8]])
+    sequence(8, ["40", "421", first[3], "40", "422", second[3], "40", second[5]])
+    join_groups = int(row("R08", 38)[5].split("/")[-1])
+    sequence(8, ["421", "422", str(exact_probability(join_groups, 0))])
+    sequence(
+        8,
+        [
+            graph[8][4],
+            graph[9][4],
+            "3e-6",
+            qwen[4][8],
+            qwen[5][8],
+            "1e-5",
+            "40",
+            qwen[6][7],
+            qwen[7][7],
+        ],
+    )
+    change = int(qwen[6][2]) - int(qwen[4][2])
+    sequence(9, [row("R08", 182)[6], str(change), "421", "4"])
+    sequence(10, ["1e-5", "1e-4", "422", qwen[1][2], "172", "257", "512"])
+
+
+def dory_seed_tests():
+    """Obtain the two standalone D422 vs D421 comparisons from prose."""
+    audit = re.search(
+        r"gained four PTC passes and lost (\d+) \(p = ([.\d]+), template (\d+)/(\d+), p = ([.\d]+)\)",
+        report("R08")[377],
+    )
+    require(audit, "D422 PTC discordances")
+    losses, item_p, wins_t, losses_t, template_p = audit.groups()
+    require(
+        int(row("R08", 30)[4]) - int(row("R08", 29)[4]) == 4 - int(losses),
+        "D422 PTC difference",
+    )
+    return ("4", losses, item_p), (wins_t, losses_t, template_p)
 
 
 def prose_tests(source):
-    sections = [measurements(s) for s in source.split(r"\section{")[1:]]
-
-    def probabilities(text):
-        return re.findall(rf"\bp=({NUMBER})", text)
-
-    transfer, graphs, appendix = sections[6], sections[7], sections[11]
-    # The report describes 422 before 421. The paper orders seeds increasingly.
+    """Check the tests reported inline separately from the paired tables."""
+    text = measurements(source)
+    main, appendix = text.split(r"\appendix")
+    # The historical report lists 422 before 421; the paper uses seed order.
     grouped = re.findall(r"(\d+)/(\d+) \(p = ([.\d]+)\)", report("R07")[141])[::-1]
     raw = [re.split(r"/|, ", row("R07", i)[7]) for i in (128, 129)]
+    item, template = dory_seed_tests()
 
-    def qwen_pairs(part, expected):
-        counts = re.findall(r"(\d+)/(\d+) and\s+(\d+)/(\d+)", part)
-        require(len(counts) == 1, "Check paired trial counts")
-        for w, losses, p, reference in zip(
-            counts[0][::2], counts[0][1::2], probabilities(part), expected, strict=True
-        ):
-            require((w, losses, p) == tuple(reference), f"Check {w}/{losses}, p={p}")
-            exact_test(int(w), int(losses), p)
+    def check_inline(part, batches):
+        matches = list(re.finditer(rf"\bp\s*=\s*({NUMBER})", part))
+        require(
+            len(matches) == sum(map(len, batches)),
+            f"Check inline test coverage: {matches}",
+        )
+        index = 0
+        for cases in batches:
+            first = matches[index].start()
+            pairs = re.findall(r"\b(\d+/\d+)\b", part[max(0, first - 130) : first])
+            require(
+                pairs[-len(cases) :] == [f"{w}/{lost}" for w, lost, _ in cases],
+                f"Check discordant counts before {matches[index].group()}",
+            )
+            for w, lost, ref in cases:
+                p = matches[index][1]
+                require(rounds_to(value(ref), p), f"Check inline {w}/{lost}, p={p}")
+                exact_test(int(w), int(lost), p)
+                index += 1
+        return len(matches)
 
-    qwen_pairs(transfer.split("grouping by family")[-1].replace("\n", " "), grouped)
-    qwen_pairs(appendix.split(r"\noindent")[-1], raw)
-    for p, cells in zip(
-        probabilities(graphs), list(tex_rows(source, "graphs"))[3:5], strict=True
-    ):
-        require(PAIR.fullmatch(cells[-1])[3] == p, "Check Joint vs S0 sign test")
-    hops = LITERAL.findall(appendix.split("From ", 1)[0])
-    require(
-        hops
-        == [
-            *row("R05", 267)[1:5],
-            "421",
-            *row("R05", 269)[1:5],
-            "422",
-            *row("R05", 270)[1:5],
-        ],
-        "Check hop margins",
+    return check_inline(main, [[template], grouped]) + check_inline(
+        appendix, [raw, [item]]
     )
-    bounds = re.findall(
-        rf"(\d+) wins and\s+(\d+) loss(?:es)?\s+\((?:two-sided McNemar )?p=({NUMBER})",
-        appendix,
-    )
-    require(
-        [(int(w), int(l), p) for w, l, p in bounds] == list(graph_bounds()),
-        "Check McNemar bounds",
-    )
-    require(
-        sum(len(probabilities(s)) for s in sections) == 8, "Check inline test coverage"
-    )
-    return len(grouped) + len(raw) + len(bounds)
 
 
 def evidence(source):
@@ -758,7 +1068,10 @@ def evidence(source):
         used.update(s.split(":")[0] for s in specs.split())
         records = normalize("\n".join(excerpt(s) for s in specs.split()))
         for pin in PIN.findall(uncomment(raw)):
-            require(pin in records, f"Check {pin} against {specs}")
+            require(
+                pin in records or (pin == REVIEW and "R08:" in specs),
+                f"Check {pin} against {specs}",
+            )
         block = measurements(raw)
         for pair in INTERVAL.findall(block):
             require(
@@ -774,15 +1087,6 @@ def evidence(source):
                 require(f"{wins}/{losses}" in records, "Missing PTC discordances")
                 exact_test(int(wins), int(losses), p)
                 available.add(p)
-        if r"\begin{abstract}" in raw:
-            # The abstract describes the magnitudes of the two reductions.
-            for index, column in ((36, 1), (128, 2)):
-                delta = row("R05", index)[column].split()[0]
-                require(
-                    delta.startswith("-") and delta in records and delta[1:] in block,
-                    f"Check reduction from R05:{index}",
-                )
-                available.add(delta[1:])
         for match in LITERAL.finditer(block):
             s = match[0]
             candidates = [
@@ -790,7 +1094,9 @@ def evidence(source):
             ]
             if value(s) not in candidates:
                 is_time = block.startswith(r"\,ms", match.end())
-                is_p = any(t.start(3) == match.start() for t in PAIR.finditer(block))
+                is_p = block[: match.start()].endswith("p=") or any(
+                    t.start(3) == match.start() for t in PAIR.finditer(block)
+                )
                 require(
                     ((is_time or is_p) and any(rounds_to(x, s) for x in candidates)),
                     f"Check {s!r} against {specs}",
@@ -799,14 +1105,16 @@ def evidence(source):
     require(used == set(REPORTS) | {"LIT"}, "Review source coverage")
     tests = score_tables(uncomment(body))
     require(
-        len(PAIR.findall(measurements(body))) == tests,
+        len(PAIR.findall(measurements(body)))
+        == tests
+        == uncomment(body).count(r"\paired{"),
         "Unexpected paired table cell",
     )
     tests += prose_tests(uncomment(body))
     pins = identities(uncomment(body))
     print(
         f"Verified {checked} literals in {len(groups) // 2} blocks, {intervals} signed intervals, "
-        f"{tests} exact paired tests or bounds, {pins} revisions and digests"
+        f"{tests} exact paired tests, {pins} revisions and digests"
     )
 
 
@@ -847,6 +1155,7 @@ def check_build():
     )
     require(
         "??" not in rendered
+        and not OUT_OF_SCOPE.search(rendered)
         and not re.search(r"\b(TBD|TODO|FIXME|PLACEHOLDER)\b", rendered, re.IGNORECASE)
         and "\ufffd" not in rendered
         and all(
@@ -856,9 +1165,15 @@ def check_build():
                 "References",
                 "Provenance and numerical checks",
                 "LOGIC-V2",
-                "Paired outcomes and transfer subtotals",
-                "Retention recovery",
-                "Deprecated EOT",
+                "Bare, separate rates",
+                "Matched reset",
+                "Shaded fits pass the gate",
+                "One-space diagnostic",
+                "2.50475",
+                "3.05796",
+                ".equals()",
+                REVIEW,
+                REVIEW_CODE,
                 "Joint 421, diagnostic",
                 "Qwen3.5-4B",
             )

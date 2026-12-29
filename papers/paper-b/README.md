@@ -4,14 +4,18 @@
 
 Paper B compares learned initial recurrent states (S0), low-rank weight updates (D) and joint training. Dory uses a loop with per-visit feed-forward and attention updates. Qwen uses feed-forward updates only. The paper compares effects within each checkpoint. Data preparation, adaptation sites, generation limits and parameter counts differ between them.
 
+At a state rate of `1e-5` with D at `1e-4`, Qwen Joint overtook both standalone fits on graphs at both seeds. Only seed 422 passed the full retention gate at that setting. D still led Qwen on programmatic tool calling (PTC). Only Dory showed a clear Joint advantage over both components at text positions 257–512. Dory also had smaller, more consistent increases in text loss at the common program rate. The program experiments tested a single shared rate on Dory.
+
 ## Build and verify
 
 Run the commands below at the repository root. The manuscript needs Tectonic and the shared bibliography. Verification uses Git, Python 3.11 or newer and Poppler's `pdftotext`. The four vector PDFs are tracked. No model files, inference engine or private run journals are needed.
 
 ```sh
-git fetch origin
+git fetch origin razer/paper-b-controls razer/paper-b-qwen razer/paper-b-review
 git cat-file -e 'c29c46317d596816557f8a3175d34817e06d81cd^{commit}'
 git cat-file -e 'f014fe58941e91ed9a9f40983e79ec1e04def452^{commit}'
+git cat-file -e '797ca91e305fc09c23bcfa1c9ae158701777a738^{commit}'
+git cat-file -e '172c06826ee7c41f6e608ba8d1e2dfd44bf80ee3^{commit}'
 python3 -B papers/paper-b/check_paper.py
 (
   cd papers/paper-b &&
@@ -27,7 +31,7 @@ mkdir -p papers/paper-b/build
 pdftoppm -scale-to 1200 -png papers/paper-b/main.pdf papers/paper-b/build/page
 ```
 
-If the two commits are absent in a single-branch clone, run `git fetch origin razer/paper-b-controls razer/paper-b-qwen`. The checkers and generator use immutable object IDs. They never check out either source branch.
+Skip the fetch if all four commits are present. The checker and generator use `git show` with immutable object IDs. They leave the review branches separate from the manuscript.
 
 ## Rebuild the figures
 
@@ -42,9 +46,9 @@ git diff --exit-code -- papers/paper-b/figures
 | Figure | Interpretation |
 |---|---|
 | [Prefill](figures/prefill.pdf) | B2 deterministic controls. Uncached batch-one prefill includes a final head projection. The 3.41-fold ratio uses the report's unrounded comparison. |
-| [Context](figures/context.pdf) | B3 and B5.2 contiguous training. Lines show millinats relative to D. The first and last bands use paired effects, the middle bands subtract printed means. Absolute losses appear below. Both experiments use a common rate. Qwen's artificial EOT boundary is deprecated. |
-| [Rates](figures/rates.pdf) | B5.1 and B5.4a text checkpoints scored on identical unprefixed inputs. B5.3 and B5.4b are separate program fits. Only the state rate changes within each joint program seed. |
-| [Transfer](figures/transfer.pdf) | B4, B5.3 and B5.4b show instance transfer and aggregate PTC. Table 10 separates held-out procedures. The first two panels share a common program rate. The last shows Qwen retention recovery. The open marker is a post hoc CPU diagnostic. The original Joint 421 score remains 31/172. |
+| [Context](figures/context.pdf) | B3 contiguous and matched-reset training. Dory uses BOS and a common rate. Qwen uses bare text and separate rates. Lines show millinats relative to D within each condition. The right axis magnifies differences tenfold. Only Dory's middle bands use differences of rounded means. Tables give absolute losses. |
+| [Rates](figures/rates.pdf) | The left panel scores text checkpoints on identical bare inputs. The right panel compares program fits across three state rates. Shading marks fits that pass A1 and both text drift thresholds. The weight rate stays fixed within each joint program seed. |
+| [Transfer](figures/transfer.pdf) | Official PTC and graph scores include both Dory D seeds and both Qwen Joint seeds at each state rate. The open marker shows the post hoc spacing replay for Qwen Joint 421 at `3e-6`. Its official score remains 31/172. Neither new `1e-5` fit needed a spacing edit. |
 
 ## Source ledger
 
@@ -60,6 +64,9 @@ An annotation such as `% evidence: R05:26-41 R06:13-26` binds the following TeX 
 | R07 | [Separate rates](https://github.com/macshonle/dory-loop-lab/blob/f014fe58941e91ed9a9f40983e79ec1e04def452/reports/RAZER-UPDATE-07.md) | B5.4a/b, official scores from `4584afc` |
 | S | [Targeted spacing replay](https://github.com/macshonle/dory-loop-lab/blob/f014fe58941e91ed9a9f40983e79ec1e04def452/reports/RAZER-UPDATE-07-SPACING.md) | Failure-selected diagnostic from `ce21258` |
 | U | [Uniform spacing replay](https://github.com/macshonle/dory-loop-lab/blob/f014fe58941e91ed9a9f40983e79ec1e04def452/reports/RAZER-UPDATE-07-SPACING-UNIFORM.md) | Same rule across all saved endpoints, including successful outputs |
+| R08 | [Review experiments and paired audit](https://github.com/macshonle/dory-loop-lab/blob/172c06826ee7c41f6e608ba8d1e2dfd44bf80ee3/reports/RAZER-UPDATE-08.md) | Dory rate bracket, second D seed, pointers and paired comparisons, Qwen bare B3 and higher state rate |
+
+R08 records the evaluation changes in [`797ca91`](https://github.com/macshonle/dory-loop-lab/commit/797ca91e305fc09c23bcfa1c9ae158701777a738). The checker verifies the report digest and both parent links back to `f014fe5`.
 
 ## External evidence
 
@@ -71,12 +78,10 @@ The three lines above are manual source notes for offline checking under LIT. Th
 
 ## What is checked
 
-- The default check strips TeX comments, checks citation keys as a subset of the shared bibliography, resolves labels and verifies the vector figure set and source metadata.
-- `--sources` checks numerical literals and signed interval pairs against the annotated excerpts, checks table rows against the reported conditions, and binds each revision and digest to its source. It recomputes two-sided sign tests and item-level McNemar tests, including those in prose. Table 5 uses family by hop groups against S0 for Dory and against frozen for Qwen. Tables 8 and 9 keep the item comparisons in the appendix.
-- R05 gives per-hop totals and perfect Dory reachability, so subtracting S0 totals yields the join-group signs. Exact Joint versus S0 item counts require the original paired logs. For 76 versus 71, the totals allow 5 wins and no losses. The four-hop margin forces at least one loss, raising the minimum to 6 wins and 1 loss. The checker recomputes both bounds.
-- Table 10 reconciles catalog, development and held-out lookup and workflow passes with R04, R06, R07 and the unmodified counts in U. Section 7 uses these same subtotals. Qwen D's 92 passes include 60 catalog, 30 development and two held-out workflow successes.
-- The Dory rate penalties subtract each arm's best screening loss from its loss at 1e-4. The two validation gaps compare the selected first Joint fit with the repeat and S0. Qwen's common-rate graph gain subtracts the frozen score from the second Joint score.
-- The state-rate factor divides D's selected rate by the rate minimizing the no-EOT S0 sweep. The 94.4% recovery fraction divides 51 recoveries by the 54 selected spacing failures. The abstract reports two loss reductions as positive magnitudes. Timing labels and probabilities permit rounding to displayed precision.
-- `--build` checks the retained TeX and BibTeX logs, PDF structure, page count, extracted text, references, placeholder text and printed identifiers. Review the figures and the direction of each comparison visually as well. These checks verify the paper against the reports. They do not rerun training or replay private journals.
-
-The shared bibliography already contains all cited keys. For future shared bibliography edits the read-only source checks are `python3 -B papers/paper-a/check_paper.py --sources` and `python3 -B papers/draft-01/check_paper.py --sources`.
+- The default check strips TeX comments, checks citation keys against the shared bibliography, resolves labels and verifies the vector figure set and source metadata.
+- `--sources` checks measurements, signed intervals, revisions and digests against the annotated excerpts. It checks the order of the headline scores and reconciles table rows with their source conditions.
+- R08 supplies the discordant items directly. The checker recomputes two-sided exact sign tests on non-tied groups and exact McNemar tests on items. It checks the direction of each comparison and reconciles wins minus losses with available score differences. The main text reports grouped results. Appendices C and D report item tests. J and L identify Qwen Joint fits at state rates of `1e-5` and `3e-6`, respectively.
+- The PTC totals include development, catalog and held-out trials. Subtracting catalog and held-out passes leaves 27 and 25 development passes for the new Qwen Joint fits. D's 92 passes include 60 catalog, 30 development and two held-out workflows. The uniform spacing diagnostic stays separate from official totals.
+- On Dory, the lower side of the B1 rate bracket comes from the shorter screen. The upper comparison uses 64,000 labels. The original mixed pointer panel and the augmented four-hop panel share 50 questions. Their paired tests are separate.
+- Other calculations include rate penalties, validation gaps and the fraction of spacing failures recovered. The deployment estimate assumes two bytes per BF16 value for 2,162,688 learned Dory state values, or 4,325,376 bytes. The training parameters use FP32.
+- `--build` checks the retained TeX and BibTeX logs, PDF structure, page count, extracted text, references, placeholders and printed identifiers. `--figures` checks reproducibility against the pinned tables. These checks require no training or replay of private journals.
