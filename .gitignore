@@ -37,7 +37,7 @@ cache/
 *.synctex.gz
 *.xdv
 *.toc
-/paper/main.pdf
+/papers/*/main.pdf
 *.pem
 *.key
 *.zip

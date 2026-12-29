@@ -1,3 +1,19 @@
+% =============================================================================
+% Shared Bibliography for dory-loop-lab (Papers A, B, C, and archived draft-01)
+%
+% Conventions:
+%   - Keep all BibTeX keys stable across papers so citations never break.
+%   - Tag each entry with `% [Paper X]` notes indicating primary paper usage.
+%   - Every entry must include: author, title, year, url (plus journal for
+%     @article and booktitle for @inproceedings).
+%   - Individual manuscripts reference this file via `\bibliography{../refs}`.
+% =============================================================================
+
+% -----------------------------------------------------------------------------
+% 1. Models, Looped Depth & Hybrid Recurrent-Attention Architectures
+% -----------------------------------------------------------------------------
+
+% [Papers A, B, C] Primary looped hybrid model (14-24-14, 11 GDP + 10 ReLU^2 FFN + 3 NoPE attn).
 @misc{dory2,
   author = {{NVIDIA}},
   title = {{NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16}},
@@ -6,6 +22,7 @@
   url = {https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16}
 }
 
+% [Papers A, C] Pinned MLX BF16 conversion used for Apple Silicon frozen evaluations.
 @misc{dorymlx,
   author = {{NetProjects}},
   title = {{Nemotron-Labs-Dory2.0-4B-MLX-bf16}},
@@ -14,6 +31,7 @@
   url = {https://huggingface.co/netprojects/Nemotron-Labs-Dory2.0-4B-MLX-bf16}
 }
 
+% [Papers A, B, C] Architecture report for Dory 2.0 4B and self-taught looped training.
 @misc{doryarch,
   author = {Faisal Ladhak and Shantanu Acharya and Adi Renduchintala and Brian Chmiel and Santiago {Akle Serano} and Simeng Sun and Krishna C. Puvvada and Boris Ginsburg},
   title = {{Dory2.0 4B}: A Looped Language Model That Teaches Itself},
@@ -22,6 +40,7 @@
   url = {https://research.nvidia.com/labs/nemotron/dory2.0/}
 }
 
+% [Papers A, B] Elastic Latent Recurrence: step/budget conditioning (i/K, K/4) tested in K4@2 and K2-as-K4-tail.
 @misc{elr,
   author = {Faisal Ladhak and Shantanu Acharya and Santiago {Akle Serano} and Simeng Sun and Boris Ginsburg and Krishna C. Puvvada},
   title = {One Model to Loop Them All: Elastic Latent Recurrence for Language Models},
@@ -30,6 +49,7 @@
   url = {https://arxiv.org/abs/2610.12582}
 }
 
+% [Paper A, B] Predecessor looped nGPT 4B model (sliding-window + full attention, no GDP).
 @misc{dory1,
   author = {Maxim Fishman and Simeng Sun and Shantanu Acharya and Faisal Ladhak and Brian Chmiel and Santiago {Akle Serano} and Ron Banner and Boris Ginsburg and Krishna C. Puvvada},
   title = {{Dory1.0-4B}: A Looped Normalized-{GPT}},
@@ -38,6 +58,7 @@
   url = {https://arxiv.org/abs/2611.03998}
 }
 
+% [Papers A, B] Gated DeltaNet recurrence used in Qwen3.5-4B (24 GDN layers).
 @inproceedings{gateddelta,
   author = {Songlin Yang and Jan Kautz and Ali Hatamizadeh},
   title = {Gated Delta Networks: Improving {Mamba2} with Delta Rule},
@@ -48,6 +69,7 @@
   url = {https://arxiv.org/abs/2412.06464}
 }
 
+% [Papers A, B] Gated DeltaProduct recurrence used in Dory 2.0 4B (Householder state transitions).
 @inproceedings{gdp,
   author = {Julien Siems and Timur Carstensen and Arber Zela and Frank Hutter and Massimiliano Pontil and Riccardo Grazzi},
   title = {{DeltaProduct}: Improving State-Tracking in Linear {RNNs} via {Householder} Products},
@@ -59,6 +81,7 @@
   url = {https://arxiv.org/abs/2502.10297}
 }
 
+% [Papers A, B] Structured state space duality (Mamba-2), foundational linear-RNN/SSM baseline.
 @inproceedings{mamba2,
   author = {Tri Dao and Albert Gu},
   title = {Transformers are {SSM}s: Generalized Models and Efficient Algorithms Through Structured State Space Duality},
@@ -72,6 +95,7 @@
   url = {https://proceedings.mlr.press/v235/dao24a.html}
 }
 
+% [Paper B] Hybrid-head SSM/attention family referenced in hybrid PEFT placement context.
 @misc{falconh1,
   author = {Jingwei Zuo and Maksim Velikanov and Ilyas Chahed and Younes Belkada and Dhia Eddine Rhayem and Guillaume Kunsch and Hakim Hacid and Hamza Yous and Brahim Farhat and Ibrahim Khadraoui and Mugariya Farooq and Giulia Campesan and Ruxandra Cojocaru and Yasser Djilali and Shi Hu and Iheb Chaabane and Puneesh Khanna and Mohamed El Amine Seddik and Ngoc Dung Huynh and Phuc {Le Khac} and Leen AlQadi and Billel Mokeddem and Mohamed Chami and Abdalgader Abubaker and Mikhail Lubinets and Kacper Piskorski and Slim Frikha},
   title = {{Falcon-H1}: A Family of Hybrid-Head Language Models Redefining Efficiency and Performance},
@@ -80,6 +104,7 @@
   url = {https://arxiv.org/abs/2507.22448}
 }
 
+% [Papers A, B, C] Single-pass 4B hybrid comparator (24 GDN + 8 full-attention layers, no native BOS).
 @misc{qwen35,
   author = {{Qwen Team}},
   title = {{Qwen3.5-4B}},
@@ -88,6 +113,7 @@
   url = {https://huggingface.co/Qwen/Qwen3.5-4B}
 }
 
+% [Papers A, B] Larger single-pass GDN sibling in the 9B class.
 @misc{qwen359b,
   author = {{Qwen Team}},
   title = {{Qwen3.5-9B}},
@@ -96,14 +122,11 @@
   url = {https://huggingface.co/Qwen/Qwen3.5-9B}
 }
 
-@misc{reversal,
-  author = {Boxuan Jiang and Lingyu Li and Yingyuan Pu and Yang Yao and Yan Teng and Xia Hu},
-  title = {Reversal Blocking: Which Steps Must Stay in a Transformer's Chain of Thought?},
-  year = {2026},
-  howpublished = {arXiv:2612.38583},
-  url = {https://arxiv.org/abs/2612.38583}
-}
+% -----------------------------------------------------------------------------
+% 2. State-and-Weight Adaptation (S0, LoRA, Prefix/Soft-Prompt Controls)
+% -----------------------------------------------------------------------------
 
+% [Paper B] Direct predecessor introducing S0 initial-state tuning on hybrid models (including Qwen3.5-4B).
 @misc{s0,
   author = {Jack Young},
   title = {{S0} Tuning: Zero-Overhead Adaptation of Hybrid Recurrent-Attention Models},
@@ -112,6 +135,7 @@
   url = {https://arxiv.org/abs/2604.01168}
 }
 
+% [Paper B] Modernized prefix/memory-tuning control context for comparing soft prompts against S0.
 @inproceedings{prefixmemory,
   author = {Haonan Wang and Brian K. Chen and Siquan Li and Xinhe Liang and Hwee Kuan Lee and Kenji Kawaguchi and Tianyang Hu},
   title = {{PrefixMemory-Tuning}: Modernizing {Prefix-Tuning} by Decoupling the Prefix from Attention},
@@ -122,6 +146,7 @@
   url = {https://arxiv.org/abs/2506.13674}
 }
 
+% [Paper B] Component-type LoRA placement in hybrid models (motivating FFN-only D adapter design).
 @misc{placement,
   author = {Hector Borobia and Elies Segu{\'i}-Mas and Guillermina Tormo-Carb{\'o}},
   title = {Where Should {LoRA} Go? {Component-Type} Placement in Hybrid Language Models},
@@ -130,6 +155,7 @@
   url = {https://arxiv.org/abs/2604.22127}
 }
 
+% [Paper B] Foundational low-rank weight adaptation (D arm).
 @inproceedings{lora,
   author = {Edward J. Hu and Yelong Shen and Phillip Wallis and Zeyuan Allen-Zhu and Yuanzhi Li and Shean Wang and Lu Wang and Weizhu Chen},
   title = {{LoRA}: Low-Rank Adaptation of Large Language Models},
@@ -140,6 +166,7 @@
   url = {https://arxiv.org/abs/2106.09685}
 }
 
+% [Paper B] Rank-stabilized LoRA scaling factor (alpha / sqrt(r)) used in Dory/Qwen D adapters.
 @misc{rslora,
   author = {Damjan Kalajdzievski},
   title = {A Rank Stabilization Scaling Factor for Fine-Tuning with {LoRA}},
@@ -147,6 +174,32 @@
   howpublished = {arXiv:2312.03732},
   url = {https://arxiv.org/abs/2312.03732}
 }
+
+% [Paper B] Sentence embedding extraction / representation probing reference from draft-01.
+@article{prompteol,
+  author = {Ting Jiang and Shaohan Huang and Zhongzhi Luan and Deqing Wang and Fuzhen Zhuang},
+  title = {Scaling Sentence Embeddings with Large Language Models},
+  journal = {arXiv preprint arXiv:2307.16645},
+  year = {2023},
+  eprint = {2307.16645},
+  archivePrefix = {arXiv},
+  url = {https://arxiv.org/abs/2307.16645}
+}
+
+% -----------------------------------------------------------------------------
+% 3. Programmatic Tool Calling, Symbolic Offloading & Reasoning Audits
+% -----------------------------------------------------------------------------
+
+% [Papers A, B] Reversal Blocking: which steps must stay in CoT vs. offloaded; motivates A2 graph audits.
+@misc{reversal,
+  author = {Boxuan Jiang and Lingyu Li and Yingyuan Pu and Yang Yao and Yan Teng and Xia Hu},
+  title = {Reversal Blocking: Which Steps Must Stay in a Transformer's Chain of Thought?},
+  year = {2026},
+  howpublished = {arXiv:2612.38583},
+  url = {https://arxiv.org/abs/2612.38583}
+}
+
+% [Papers A, B] Knowledge capacity scaling (~2 bits/param), motivating non-parametric offloading for 4B SLMs.
 @article{physics33,
   author = {Zeyuan Allen-Zhu and Yuanzhi Li},
   title = {Physics of Language Models: Part 3.3, Knowledge Capacity Scaling Laws},
@@ -157,6 +210,7 @@
   url = {https://arxiv.org/abs/2404.05405}
 }
 
+% [Papers A, C] Retrieval-augmented LM baseline (RETRO) for non-parametric memory decoupling.
 @inproceedings{retro,
   author = {Sebastian Borgeaud and Arthur Mensch and Jordan Hoffmann and
             Trevor Cai and Eliza Rutherford and Katie Millican and
@@ -178,6 +232,7 @@
   url = {https://proceedings.mlr.press/v162/borgeaud22a.html}
 }
 
+% [Papers A, C] Few-shot retrieval-augmented LM baseline (Atlas).
 @article{atlas,
   author = {Gautier Izacard and Patrick Lewis and Maria Lomeli and Lucas Hosseini and
             Fabio Petroni and Timo Schick and Jane Dwivedi-Yu and Armand Joulin and
@@ -190,6 +245,7 @@
   url = {https://arxiv.org/abs/2208.03299}
 }
 
+% [Paper A] Long-tail entity popularity benchmark used in A1 store tail stratum.
 @inproceedings{popqa,
   author = {Alex Mallen and Akari Asai and Victor Zhong and Rajarshi Das and
             Daniel Khashabi and Hannaneh Hajishirzi},
@@ -203,6 +259,7 @@
   url = {https://aclanthology.org/2023.acl-long.546/}
 }
 
+% [Papers B, C] Domain-specific RAG adaptation (RAFT).
 @article{raft,
   author = {Tianjun Zhang and Shishir G. Patil and Naman Jain and Sheng Shen and
             Matei Zaharia and Ion Stoica and Joseph E. Gonzalez},
@@ -214,6 +271,7 @@
   url = {https://arxiv.org/abs/2403.10131}
 }
 
+% [Paper B] Retrieved-token loss masking convention adopted for PTC SFT in B4 and B5.3.
 @article{searchr1,
   author = {Bowen Jin and Hansi Zeng and Zhenrui Yue and Jinsung Yoon and
             Sercan Arik and Dong Wang and Hamed Zamani and Jiawei Han},
@@ -225,6 +283,7 @@
   url = {https://arxiv.org/abs/2503.09516}
 }
 
+% [Papers A, C] Stateful interactive tool-use benchmark inspiring A1/A3 workflow state transitions.
 @article{toolsandbox,
   author = {Jiarui Lu and Thomas Holleis and Yizhe Zhang and Bernhard Aumayer and
             Feng Nan and Felix Bai and Shuang Ma and Shen Ma and Mengyu Li and
@@ -237,6 +296,7 @@
   url = {https://arxiv.org/abs/2408.04682}
 }
 
+% [Paper A] Symbolic solver offloading precursor (Logic-LM) compared against PTC graph programs.
 @article{logiclm,
   author = {Liangming Pan and Alon Albalak and Xinyi Wang and William Yang Wang},
   title = {{Logic-LM}: Empowering Large Language Models with Symbolic Solvers for Faithful Logical Reasoning},
@@ -247,6 +307,7 @@
   url = {https://arxiv.org/abs/2305.12295}
 }
 
+% [Papers A, C] Auditable neuro-symbolic Datalog/SMT pipeline (NeuroLog).
 @article{neurolog,
   author = {Sanjay Rawat},
   title = {{NeuroLog}: Reasoning You Can Audit -- Neuro-Symbolic Vulnerability Discovery via {LLM} Facts, {Datalog}, and {SMT}},
@@ -257,16 +318,11 @@
   url = {https://arxiv.org/abs/2606.00669}
 }
 
-@article{prompteol,
-  author = {Ting Jiang and Shaohan Huang and Zhongzhi Luan and Deqing Wang and Fuzhen Zhuang},
-  title = {Scaling Sentence Embeddings with Large Language Models},
-  journal = {arXiv preprint arXiv:2307.16645},
-  year = {2023},
-  eprint = {2307.16645},
-  archivePrefix = {arXiv},
-  url = {https://arxiv.org/abs/2307.16645}
-}
+% -----------------------------------------------------------------------------
+% 4. Hypermedia Interfaces, Sandboxed PTC Runtimes & Capability Systems
+% -----------------------------------------------------------------------------
 
+% [Paper C] REST / HATEOAS foundational dissertation (Ch. 5.1.5) underlying page-based affordances.
 @phdthesis{fielding,
   author = {Roy Thomas Fielding},
   title = {Architectural Styles and the Design of Network-based Software Architectures},
@@ -276,6 +332,7 @@
   url = {https://ics.uci.edu/~fielding/pubs/dissertation/rest_arch_style.htm}
 }
 
+% [Papers A, B, C] Embedded sandboxed JS/TS bytecode runtime with suspend/resume used for PTC evaluation.
 @misc{psychoscript,
   author = {{Anomaly}},
   title = {{Psychoscript}},

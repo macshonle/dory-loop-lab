@@ -25,7 +25,9 @@ def balanced(text, name):
 
 
 def bibliography():
-    bib = (ROOT / "refs.bib").read_text(encoding="utf-8")
+    bib = (ROOT.parent / "refs.bib").read_text(encoding="utf-8")
+    # Strip full-line BibTeX comments so annotated section headers parse cleanly.
+    bib = re.sub(r"(?m)^\s*%.*$", "", bib)
     keys = set()
     for entry in re.split(r"(?m)(?=^@)", bib.strip()):
         if not entry.strip():
@@ -74,7 +76,8 @@ def structure(source):
         for key in group.split(",")
     }
     keys = bibliography()
-    require(keys == cited, f"Missing or unused BibTeX keys {keys ^ cited}")
+    missing = cited - keys
+    require(not missing, f"Missing BibTeX keys {missing}")
     figures = re.findall(r"\\includegraphics(?:\[[^]]*\])?\{([^}]+)\}", text)
     require(len(figures) == 3 and len(set(figures)) == 3, "Expected three figures")
     for path in figures:

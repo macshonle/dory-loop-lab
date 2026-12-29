@@ -1,6 +1,8 @@
 # Orthogonal State-and-Weight Adaptation and Symbolic Offloading for Looped Hybrid Language Models
 
-[Manuscript](main.tex) · [Bibliography](refs.bib) · [Vector figures](figures/)
+[Manuscript](main.tex) · [Shared bibliography](../refs.bib) · [Vector figures](figures/)
+
+> **Status:** Archived Sprint 04 combined draft (superseded by the three-paper split in [`reports/THREE-PAPER-ROADMAP.md`](../../reports/THREE-PAPER-ROADMAP.md)).
 
 This first draft covers the experiments through Sprint 04. The author line and four visible `\todo` entries remain open. Three await the Razer joint-adapter study on `curve-v1`, `mix-v1` and pointer retention. The fourth awaits Phase 2 tool-use training. The earlier routing experiment used constant learning rates. It motivates a cosine schedule test.
 
@@ -9,11 +11,11 @@ This first draft covers the experiments through Sprint 04. The author line and f
 Run the following from the repository root. The three figure PDFs are included, so a TeX build needs no model files, datasets or Python packages.
 
 ```sh
-cd paper
+cd papers/draft-01
 latexmk -pdf main.tex
 ```
 
-With pdfLaTeX and BibTeX alone, run `pdflatex main.tex`, then `bibtex main`, then `pdflatex main.tex` twice. The draft was built with the following alternative from inside `paper/`.
+With pdfLaTeX and BibTeX alone, run `pdflatex main.tex`, then `bibtex main`, then `pdflatex main.tex` twice. The draft was built with the following alternative from inside `papers/draft-01/`.
 
 ```sh
 tectonic --untrusted --keep-logs --keep-intermediates main.tex
@@ -26,10 +28,10 @@ Tectonic may fetch TeX resources on the first build. Add `-C` for a cached build
 Run these commands from the repository root with Python 3.11 or newer. The first check also works in a source snapshot without Git or TeX.
 
 ```sh
-python3 -B paper/check_paper.py
-uv run --python 3.11 paper/generate_figures.py
-git diff --exit-code -- paper/figures
-python3 -B paper/check_paper.py --sources --build
+python3 -B papers/draft-01/check_paper.py
+uv run --python 3.11 papers/draft-01/generate_figures.py
+git diff --exit-code -- papers/draft-01/figures
+python3 -B papers/draft-01/check_paper.py --sources --build
 ```
 
 The generator pins ReportLab and reads Markdown tables with `git show` at [Sprint 04](https://github.com/macshonle/dory-loop-lab/tree/e7f4f57d10b129287c4bbef90a03fbc09067296b/reports). The evidence check additionally reads [Razer Update 02](https://github.com/macshonle/dory-loop-lab/blob/581c60272a6fd2ab0c0b2bd32910166bbd751b0d/reports/RAZER-UPDATE-02.md) from its own history. In a single-branch clone, fetch that history with `git fetch origin razer/progress-01`. Both pins require the corresponding Git objects.

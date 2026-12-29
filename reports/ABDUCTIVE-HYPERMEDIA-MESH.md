@@ -131,10 +131,94 @@ Every capability server speaks a uniform JSON hypermedia contract over HTTPS/Wir
 
 ---
 
-## 5. Open Design Questions for Next Iteration
+## 5. Bounded Transactionality, Multi-Server Sagas & Resumable Execution
+
+A single Psychoscript program may legitimately talk to **multiple servers at once**—for example, two local HATEOAS capability servers (SQLite tasks + local files) plus one remote server (an external issue tracker or calendar). Attempting full distributed 2-Phase Commit (2PC) across heterogeneous and remote servers is brittle and unnecessary; instead, the mesh enforces **bounded transactionality** using three classic primitives:
+
+### 5.1 Single-Server Staging (SQL vs. Filesystem)
+- **SQL-backed servers (tasks, calendars, Datalog state):** Preflight runs inside a `SAVEPOINT` / `ROLLBACK` or a short-lived `staged_plans` table, checking preconditions, IFC taint, and optimistic concurrency (`If-Match` / `ETag`) and returning a `plan_token` + structured diff without mutating live state.
+- **Filesystem servers:** Avoid kernel-level transactional filesystems. Stage edits in an ephemeral staging directory (using APFS/Btrfs/ZFS copy-on-write reflinks where available) or a Git worktree, compute a real diff on preflight, and atomically swap via `rename(2)` on commit after verifying base file hashes.
+
+### 5.2 Multi-Server Coordination: Bounded Sagas + Four Hard Limits
+Rather than holding distributed locks, multi-server PTC scripts split into **Phase 1 (Read & Stage everywhere, zero irreversible effects)** and **Phase 2 (Ordered Commit with Idempotency Keys & Compensation — Garcia-Molina & Salem, 1987; Helland's *pivot transaction*)**. Four explicit architectural bounds keep the system tractable:
+1. **Effect classes on every HATEOAS link:** Every advertised action declares `read` (pure, freely retryable), `staged` (supports `/stage`, `/commit`, `/cancel`), or `irreversible` (external side effect).
+2. **The "At-Most-One Pivot" rule:** A single script can read from $N$ servers and stage across $M$ local servers, but can trigger **at most one `irreversible` remote commit** (the *pivot*) without explicit human sign-off. Once the pivot succeeds, local staged plans commit; if a local commit fails, its declared compensating action rolls back.
+3. **Mandatory `idempotency_key` + `If-Match` ETag on every write:** Every server maintains a compact SQLite receipt table (e.g., 24h TTL) keyed by `(run_id, step_id, plan_hash)` so retrying after a network timeout replays the original receipt rather than duplicating writes.
+4. **Short TTLs on staged plans:** Uncommitted staged plans expire automatically (e.g., 5–15 minutes) so crashed agents never leak locks or disk space.
+
+### 5.3 Why Resumable PTC (`suspend` / `resume`) Matters Here
+Psychoscript's native ability to compile to bytecode, **suspend** mid-execution into a serialized snapshot, and **resume** later turns multi-server preflight and asynchronous approvals from awkward glue code into a first-class runtime primitive:
+- **Zero-reprompt Plan-then-Commit:** One script executes all `read` and `/stage` calls across local and remote servers, then suspends right before the first `commit` or `irreversible` / HITL-declassification boundary. The host inspects the combined multi-server diff and taint provenance (or routes it to a mobile approver) and—once cleared—resumes the **exact suspended bytecode** without re-calling the LLM, eliminating prompt drift and preserving every taint label on the VM stack.
+- **Long-running async workflows:** If a workflow pauses for hours waiting on a human approval, a CI build, or an embargo timestamp, the suspended snapshot sits cheaply on disk rather than holding an open LLM session or server transaction.
+- **Natural root-set compaction (`keep_refs`):** A suspended VM stack explicitly defines the live **root set** of handles still reachable by the continuation, cleanly separating durable references from ephemeral intermediate clutter.
+
+---
+
+## 6. Temporal Provenance & Self-Auditing Memory Systems
+
+Most current agent memory systems are flat stores of untyped text chunks: they silently serve stale facts, launder confidentiality labels across sessions (`NeuroTaint`), and cannot tell *which* tool version justified a stored conclusion. Pairing **HATEOAS capability servers**, **resumable PTC**, and **bitemporal provenance** (Snodgrass, 1995; Datomic; W3C PROV-DM `generatedAtTime` / `invalidatedAtTime`) turns a private mesh into a grounded, self-auditing memory fabric:
+
+- **Bitemporal provenance records:** Every signed `Ref` and derived memory entry carries two orthogonal time dimensions alongside its lineage (`derived_from[]`) and taint lattice:
+  - **Valid time (`valid_from`, `valid_to`):** When the underlying fact holds in the world (e.g., a calendar window, a release schedule, or an embargo expiration—connecting directly to Sabelfeld & Sands's **When** dimension of declassification).
+  - **Transaction / observation time (`observed_at`, `source_etag`):** When the authoritative server recorded that version of the fact.
+- **Stale-derivation detection & retroactive reclassification:** If a long-term memory summary was derived from `[doc:42@v3, cal:9@v1]` and `doc:42` later advances to `v4`—or is **retroactively reclassified** from `PUBLIC` to `CONFIDENTIAL`—the memory layer can deterministically flag the derived entry as stale or elevate its taint label without guessing from raw prose.
+- **Incremental, clearance-filtered intelligence:** Because every server manages its own authoritative state and exposes only live, clearance-filtered Pages, agents don't need to hoard copies of the entire organization's data in a fragile vector DB. They store compact, bitemporally-labeled conclusions and handles, re-querying authoritative servers only when an upstream `ETag` or `valid_to` window expires.
+
+---
+
+## 7. Semi-Parametric Stores, Procedural RAG & Role-Level PEFT Library
+
+A small local model (4B–9B) cannot—and should not—memorize every server's endpoints, schemas, or volatile domain facts inside its weights or recurrent state. Instead, the mesh separates **parametric cognitive skills** from **semi-parametric external memory**:
+
+### 7.1 Semi-Parametric Stores & Procedural RAG/ICL
+- **Keep facts and schemas in servers, not in weights:** Domain catalogs, API affordances, issue trackers, calendars, and code/security corpora live in queryable SQLite/FTS5, embedded Datalog, or hybrid-index servers exposed via HATEOAS Pages and PTC.
+- **Two complementary retrieval channels:**
+  1. **Factual retrieval (server-side):** Typed queries over offline/local stores (e.g., language/framework docs, `OSV.dev` vulnerability records, local repo/AST indexes, or structured personal/org tables) returning provenance-labeled `Ref` handles.
+  2. **Procedural retrieval (RAG + ICL for tool use):** A compact store of verified PTC scripts, multi-server saga patterns, and error-recovery trajectories—bootstrapped from interactive/programmatic benchmarks (such as `AppWorld` and `BigCodeBench`) plus ~500–2,000 synthetically verified local trajectories—retrieved by task structure rather than surface topic so the model sees working compositional idioms in-context.
+
+### 7.2 Server-Agnostic Role & Cognitive-Skill PEFTs (Beyond Coding)
+Training one adapter per MCP/HATEOAS server does not scale and breaks whenever a server's schema evolves. Because HATEOAS Pages advertise live affordances at runtime, adapters should be factored by **cognitive role** rather than by server—covering general MCP automation well beyond coding:
+
+| Role / Cognitive-Skill Profile | Primary Capability | Typical Non-Coding & Coding Uses |
+|---|---|---|
+| **Abductive Explorer** | Navigating unfamiliar HATEOAS Pages, reading `/whyBlocked`, probing preconditions | First-contact discovery across new calendar, CRM, IoT, or ticketing servers |
+| **Transactional Planner** | Multi-server staging, At-Most-One Pivot discipline, `suspend`/`resume` boundaries | Scheduling + email + issue updates; order/booking workflows with human approval gates |
+| **Code & Data Synthesizer** | Compositional Psychoscript, multi-source joins, static/runtime verification | Repo edits, structured ETL, cross-server analytics, test generation |
+| **Operations & Triage Automator** | High-throughput filtering, idempotent batch writes, routing & escalation | Inbox/notification triage, calendar conflict resolution, support-queue automation |
+| **Audit & Provenance Reviewer** | Checking taint lattices, stale `ETag`/bitemporal derivations, policy compliance | Pre-commit diff inspection, declassification review, memory hygiene audits |
+| **Root-Set Curator** | Selecting `keep_refs`, compacting long tool outputs into typed summaries | Long-horizon multi-hour sessions, cross-session memory distillation |
+
+### 7.3 Composition, Orchestration & Training Discipline
+- **Shared base `D` + hot-swappable role `S0` states:** Rather than merging conflicting per-server LoRAs at runtime, keep a single merged base weight adapter `D` for core PTC/Psychoscript fluency and **hot-swap lightweight per-role `S0` initial states** across subagents or turn phases (near-zero swap overhead, zero weight interference, clean isolation).
+- **Per-surface LRs and retention gating:** Whenever `S0` and `D` are trained jointly, tune **separate learning rates (`lr_s0`, `lr_d`)** per adaptation surface (since recurrent state and FFN LoRA can sit an order of magnitude apart across architectures, as seen in Paper B's `Qwen3.5-4B` `B5.1` sweep) and gate every candidate checkpoint on both execution accuracy and general-capability retention.
+
+---
+
+## 8. Transcript Revision Playbook & Error-Recovery Priming
+
+In cloud KV-cache architectures, agent transcripts are usually treated as immutable append-only logs to avoid cache invalidation. On local recurrent/hybrid models (e.g., Dory 2.0 4B and Qwen3.5-4B, where uncached 512-token prefill takes ~120–131 ms and recurrent state is fixed-size), **revising the transcript mid-run is cheap**. The harness should treat the conversation as a **branchable, editable tree** rather than an append-only log:
+
+### 8.1 Branch-and-Prune Execution (`PRUNETIR` STP / STPR)
+- **Success-Triggered Pruning (STP):** When a generated Psychoscript block or tool call hits a deterministic local failure (syntax error, type/argument mismatch, missing variable), branch at that turn, feed the exact error back to the model, and retry until it compiles/executes. Once it succeeds, **prune the failed branch from the prime transcript** so downstream turns see a clean, first-try-looking trajectory without wasted context or error-copying drift.
+- **Stuck-Triggered Pruning & Resampling (STPR):** When the model enters a repetition loop or fails the same step repeatedly, roll the branch back to the last healthy checkpoint and resample (optionally switching temperature, role `S0`, or escalating to a larger/cloud planner within clearance rules).
+
+### 8.2 What to Prune vs. What to Retain
+- **Prune (local noise):** Resolved syntax errors, malformed JSON/tool syntax, dead-end retries, and transient formatting mistakes that teach nothing about the external environment.
+- **Retain (environmental constraints):** Server-discovered facts and hard boundaries—such as `/whyBlocked` missing preconditions, clearance denials, rate limits, schema invariants, or `If-Match` `ETag` conflicts. Either keep the minimal constraint turn or fold it into a compact state annotation so the agent does not repeatedly walk into the same wall.
+
+### 8.3 Canned Openings & Error-Recovery Priming
+- **Canned role openings:** Prime tool use with short, deterministic few-shot openings matched to the active role—including an intentional **error → `/whyBlocked` → clean recovery** micro-episode when recovery behavior is needed—demonstrating how to read abductive feedback rather than blindly retrying.
+- **Mandatory loss-masking for SFT:** When harvesting revised or primed trajectories for `S0`/`D` fine-tuning, **mask out the loss on all erroneous assistant turns** (computing loss only on diagnostic reasoning and corrected recovery turns). This teaches the model how to recover from errors without increasing the likelihood of generating the errors themselves.
+
+---
+
+## 9. Open Design Questions for Next Iteration
 
 1. **Clearance-safe abduction (`/whyBlocked`):** How do we guarantee mathematically that an abductive explanation never leaks the *existence* of a `SECRET` precondition to a `PUBLIC` caller (non-interference of error messages)?
 2. **Signed provenance receipts vs. VM-only tainting:** If Server A signs `{ ref_hash, taint_label, provenance }` with its Ed25519 key (or issues a Biscuit token), Server B can independently verify that a `CONFIDENTIAL` artifact wasn't laundered by a buggy or compromised agent VM—at what latency and ergonomics cost?
 3. **Implicit-flow usability:** Pure `STRICT` taint mode (tainting all writes inside a secret `if` branch) stops covert bit-leaks but can over-taint benign workflows. Where is the right practical boundary between `NORMAL` mode, `STRICT` mode, and explicit typed declassifiers?
 4. **Root-set compaction (`keep_refs`) + Provenance:** How should compacted handles retain compressed provenance graphs across multi-hour/multi-day agent runs without unbounded metadata growth?
 5. **Discovery & schema evolution:** Should the Registry Server be a passive directory of live `tsnet` servers, or should servers gossip/register signed capability manifests with versioned Datalog precondition schemas?
+6. **Retroactive reclassification & invalidation fan-out:** When a source document's clearance is elevated or its `ETag` changes, should derived memory entries be invalidated eagerly via server push/webhooks or lazily on read via lightweight `ETag`/label checks?
+7. **Role `S0` routing granularity:** Should the orchestrator switch role `S0` states only at subagent boundaries, or also mid-run between phases (e.g., *Abductive Explorer* → *Transactional Planner* → *Audit Reviewer*) while preserving the revised transcript?
+8. **Automated prune-vs-retain boundary:** What deterministic signal best separates a prunable local syntax/formatting failure from an environmental constraint that must stay visible in the prime transcript?
