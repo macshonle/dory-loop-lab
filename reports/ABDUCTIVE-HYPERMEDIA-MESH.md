@@ -6,10 +6,11 @@
 
 A group running a private **Headscale** (or Tailscale) mesh should be able to stand up modular, self-hosted capability servers—document stores, search indexes, calendars, issue trackers, home/lab sensors—on **macOS, Windows, Linux, mobile, and embedded devices**, and let both **local** and **API-hosted** agents discover and use them safely as the ecosystem grows.
 
-Three design pillars hold the system together:
+Four design pillars hold the system together:
 1. **Hypermedia affordances (HATEOAS):** Servers advertise only the actions valid *right now* for *this caller*, eliminating static mega-schemas and letting agents pick up new servers dynamically.
-2. **Abductive feedback (`whyBlocked`):** When an action is unavailable or blocked by a precondition or security boundary, the server's logic engine explains the minimal missing steps or declassification paths without leaking secret state.
-3. **End-to-end provenance & Information Flow Control (IFC):** Every artifact returned by a server carries a cryptographic provenance and taint label through the agent's Programmatic Tool Calling (PTC) runtime, preventing confused-deputy leaks while allowing bounded, valid conclusions across clearance tiers.
+2. **Abductive feedback (`whyBlocked`):** When an action or sub-agent dispatch is unavailable or blocked by a precondition, resource lease, or security boundary, the server's Datalog engine explains the minimal missing steps, rationale, or compliant alternatives without leaking secret state.
+3. **End-to-end provenance & Information Flow Control (IFC):** Every artifact returned by a server carries a cryptographic bitemporal provenance and taint label through the agent's Programmatic Tool Calling (PTC) runtime, preventing confused-deputy leaks while allowing bounded, valid conclusions across clearance tiers.
+4. **Declarative executive control & abductive blackboard coordination:** Multi-agent orchestration uses the *same* Datalog-backed artifact board, capability leases, contract gates, and typed witness channels—enforcing scope and resource invariants mechanically rather than relying on prose `DO NOT` prompts.
 
 ---
 
@@ -39,6 +40,14 @@ Many of the hardest "new" LLM agent problems are really classic distributed-syst
 - **CaMeL (Debenedetti et al., 2025):** Implements Dual LLM inside a restricted Python interpreter with per-variable capability/provenance tracking, policy checks at every tool sink, and `NORMAL` vs. `STRICT` (implicit-flow) taint modes.
 - **FIDES (Costa et al., 2025):** Introduces selective hiding (`HIDE`, storing sensitive tool results in opaque handles so they don't taint the planner's prompt) and constrained typed inspection (`bool`/enum queries).
 - **CaMeLoT (2026) & NeuroTaint (2026):** Extend runtime IFC with static temporal-logic plan checking (CEGAR-style repair before execution) and cross-session provenance rehydration so tainted data stored in long-term memory cannot launder its label asynchronously.
+
+### 2.4 Executive Function, Blackboards & Multi-Agent Supervision (1980–2026)
+- **Cognitive executive function — Miyake et al. (2000) & Supervisory Attentional System (Norman & Shallice, 1986):** Breaks executive control into *inhibition* (suppressing out-of-scope or prepotent actions), *updating/monitoring* (maintaining compact current state), and *shifting* (switching task sets), separating fast routine contention scheduling from a slow deliberative supervisor that intervenes on novelty, conflict, or resource contention.
+- **Classical distributed coordination — Blackboard Systems (Hearsay-II, 1980), Tuple Spaces (Linda), Contract Net (Smith, 1980) & Erlang/OTP Supervision Trees:** Decouple workers via a typed shared artifact board rather than brittle point-to-point chat, isolate worker failures with bounded restart/escalation policies, and scope delegation via explicit capability contracts.
+- **Explicit separation of control from object-level work — *Scaling Agentic Inference Through Meta-Reasoning* (`arXiv:2609.38147`, 2026):** Formalizes an executive controller over compact self-authored state $s_t$ and an artifact store $M_t$, dispatching workers as $y = W(x, g, C)$ with only a scoped instruction $g$ and curated artifact subset $C \subseteq M_t$—never the controller's full history or private deliberation.
+- **Empirical multi-agent failure taxonomy — MAST (Cemri et al., `arXiv:2503.13657`, 2025):** Maps 14 failure modes across *System Design*, *Inter-Agent Misalignment* (withheld info, ignored peer input, task derailment), and *Verification* (premature termination, incomplete checks), demonstrating that failures stem primarily from coordination and missing multi-level verification rather than base-LLM limits alone.
+- **LLM Blackboard Systems (`arXiv:2510.01285`, 2025/2026; `arXiv:2507.01701`, 2025):** Show that posting typed problems and intermediate artifacts to a shared board—allowing workers to read and contribute asynchronously—outperforms rigid master-slave text forwarding on heterogeneous discovery tasks.
+- **Normative governance & runtime invariants — *Neurocognitive Governance* (`arXiv:2604.25684`, 2026) & *Safe Runtime Restructuring* (ATM, `arXiv:2607.20488`, 2026):** Establish two practical executive rules—*(1) Reason, not just restrict* (constraints with rationale outperform bare prohibitions) and *(2) Positive framing* (pair prohibitions with the compliant alternative)—alongside two-timescale supervision (fast telemetry loop + slow strategic control) enforcing hard capability/state/shadow invariants on runtime hooks with cooldowns.
 
 ---
 
@@ -190,7 +199,7 @@ Training one adapter per MCP/HATEOAS server does not scale and breaks whenever a
 
 ### 7.3 Composition, Orchestration & Training Discipline
 - **Shared base `D` + hot-swappable role `S0` states:** Rather than merging conflicting per-server LoRAs at runtime, keep a single merged base weight adapter `D` for core PTC/Psychoscript fluency and **hot-swap lightweight per-role `S0` initial states** across subagents or turn phases (near-zero swap overhead, zero weight interference, clean isolation).
-- **Per-surface LRs and retention gating:** Whenever `S0` and `D` are trained jointly, tune **separate learning rates (`lr_s0`, `lr_d`)** per adaptation surface (since recurrent state and FFN LoRA can sit an order of magnitude apart across architectures, as seen in Paper B's `Qwen3.5-4B` `B5.1` sweep) and gate every candidate checkpoint on both execution accuracy and general-capability retention.
+- **Per-surface LRs and retention gating:** Whenever `S0` and `D` are trained jointly, tune **separate learning rates (`lr_s0`, `lr_d`)** per adaptation surface—in Paper B's `Qwen3.5-4B` `B5.4` study, `S0`'s interior no-EOT text optimum (`1e-5`) sat `30×` below `D`'s (`3e-4`), and decoupling `(lr_s0 = 3e-6, lr_d = 1e-4)` eliminated catastrophic text drift (`+1.61 → +0.01` nats)—and gate every candidate checkpoint on both execution accuracy and general-capability retention.
 
 ---
 
@@ -212,7 +221,91 @@ In cloud KV-cache architectures, agent transcripts are usually treated as immuta
 
 ---
 
-## 9. Open Design Questions for Next Iteration
+## 9. Executive Function, Abductive Blackboard & Mechanical Invariant Enforcement
+
+Coordinating multiple concurrent agents across heterogeneous machines (e.g., local Apple Silicon + remote GPU + CPU build/review workers) exposes a recurring failure mode: when scope fences (`"DO NOT touch GPU lock"`, `"DO NOT edit archived drafts"`), artifact handoffs, and cross-worker discoveries live only in natural-language prompts, the orchestrator becomes a fragile human-relayed message bus and every constraint is advisory rather than mechanical.
+
+The key architectural unification is that **the shared multi-agent blackboard and the abductive Datalog solver are the same substrate**:
+
+### 9.1 Separating Executive Control from Object-Level Work
+Following *Meta-Reasoning* (`arXiv:2609.38147`) and the *Supervisory Attentional System* (Norman & Shallice, 1986), the orchestrator does not dump its full meta-deliberation into workers. It maintains a compact executive state $s_t$ over a typed artifact store $M_t$, dispatching each worker with a minimal, capability-scoped brief $y = W(x, g, C)$ where $C \subseteq M_t$ contains only the content-addressed `Ref` handles needed for that sub-task. Workers run in isolated workspaces (e.g., dedicated `git worktree` + branch + attenuated capability token) and publish immutable artifacts back to the board.
+
+### 9.2 The Abductive Blackboard (Unifying Shared State, Witnesses & `/whyBlocked`)
+Instead of forwarding raw chat logs between agents, every worker interacts with a **Datalog-backed Blackboard Server** that holds four typed fact tables:
+- **Problems & Goals:** `goal(GoalId, Owner, Status, RequiredArtifacts)`
+- **Artifacts (Bitemporal, Content-Addressed):** `artifact(Id, Kind, Sha256, Producer, ValidFrom, SupersededBy, Taint)`
+- **Capability & Resource Leases:** `lease(Worker, Host, Resource, Mode, ExpiresAt)`
+- **Witnesses (`"good to know"` heads-ups):** `witness(Wid, Entity, Severity, Summary, ArtifactRef, ObservedAt)`
+
+Because these facts live inside the same embedded Datalog engine that powers single-server `/whyBlocked`, the abductive solver now answers executive coordination queries directly:
+- **`/whyBlocked(dispatch)`:** Explains why a proposed worker launch, write, or merge cannot proceed—citing the exact conflicting lease, missing prerequisite artifact, or violated scope invariant—and returns the minimal compliant path.
+- **`/whatReady()`:** Derives which queued tasks have all prerequisite artifacts present and zero conflicting resource leases.
+- **`/whatStale()`:** Propagates bitemporal supersession through `derived_from(Deliverable, ArtifactId)` so any claim, table, or draft built on a superseded artifact is deterministically flagged.
+
+### 9.3 Mechanical Enforcement via Datalog Rules (Replacing Prose `DO NOT` Prompts)
+Prose prohibitions (`"DO NOT touch Metal"`, `"DO NOT include out-of-scope evaluations"`) are easy for stochastic agents to violate under long contexts. Expressing them as **Datalog policy rules** checked at dispatch, tool-call, and commit hooks (mirroring `Headscale grants`, Biscuit Datalog tokens, and `ATM` runtime rails) turns them into hard mechanical invariants—while automatically attaching the **rationale** and **compliant alternative** recommended by `arXiv:2604.25684`:
+
+```prolog
+% 1. Mechanical hardware/path lease exclusion (inhibition)
+blocked_dispatch(W, "resource_conflict",
+    "Exclusive GPU lease is currently held by another worker",
+    "Queue behind active lease or dispatch to an idle host") :-
+    requests_lease(W, Host, Res, "exclusive"),
+    active_lease(Other, Host, Res, _),
+    Other != W.
+
+% 2. Mechanical write-scope fence (e.g., paper isolation / immutable branch)
+blocked_write(W, Path, "scope_violation",
+    "Worker token is scoped to its assigned worktree and output directory",
+    "Write inside granted_prefix(W) or request an explicit handoff") :-
+    attempts_write(W, Path),
+    not path_under_granted_prefix(W, Path).
+
+% 3. Non-blocking witness routing ("good to know" heads-ups)
+notify_worker(W, Wid, Summary, ArtifactRef) :-
+    worker_scope(W, Entity),
+    witness(Wid, Entity, _, Summary, ArtifactRef, _),
+    not acked(W, Wid).
+
+% 4. Bitemporal staleness propagation (Experiment -> Claim -> Deliverable DAG)
+stale_deliverable(Doc, OldArt, NewArt) :-
+    depends_on(Doc, OldArt),
+    supersedes(NewArt, OldArt).
+```
+
+Notice how the *negative* check (`blocked_dispatch` / `blocked_write`), the *rationale*, and the *positive compliant alternative* live in one declarative rule—so the agent receives structured abductive feedback when blocked, and cannot bypass the gate even if its prompt drifts.
+
+### 9.4 First-Class Executive Capability Servers (The Orchestrator Toolkit)
+Exposing executive control itself as six narrow HATEOAS/PTC capability servers makes orchestration composable across both local and cloud planners:
+
+| Executive Server | Core Role | Mechanical Enforcement / Feedback |
+|---|---|---|
+| **`artifacts`** | Content-addressed blackboard (`report`, `metric_table`, `per_item_flags`, `commit`) | Immutable `Ref@SHA` handles; eliminates manual cross-machine copy-paste |
+| **`leases`** | TTL-bounded locks over `(host, gpu/lock, worktree, path_glob)` | Enforced at sandbox/tool hooks; expired leases auto-reap on crash |
+| **`telemetry`** | Push stream `{worker, host, state, wall_s, peak_mem, swap_gb, milestone}` | Hardware anomaly watchdogs (e.g., auto-suspend & escalate if `swap_gb > threshold`) |
+| **`gates`** | Pre-flight & post-flight Datalog + command predicates per dispatch | Mechanical negative/positive invariants (`no_forbidden_scope`, `tests_pass`, `clean_branch`) |
+| **`witness`** | Low-noise typed `"good to know"` broadcast bus | Datalog-routed by affected entity/model; surfaced on next control tick without interrupting running jobs |
+| **`lineage-dag`** | Bitemporal `Goal → Experiment → Artifact → Claim` graph | Deterministically flags stale downstream claims/figures whenever a new artifact supersedes an old one |
+
+### 9.5 Verifier-Gated Decoding, Batched Sampling & `S0` Portfolios
+
+Because abductive hypermedia servers provide cheap, deterministic verification (idempotent `/stage` dry-runs, `/whyBlocked`, PTC sandboxes, and Datalog `gates`), the orchestrator treats decoding parameters as a **dynamic per-step control policy** rather than a static global config. Paper A's `A4` results motivate this directly: `K4 pass@4` (`18/40` in `1,529 s`, `26.2k` tokens) beat both `K4 greedy` (`6/40`) and `K4 thinking` (`13/40` in `3,420 s`, `70.1k` tokens), showing that parallel sampling escapes local syntax/schema attractors far more cheaply than serial chains of thought.
+
+- **Verifier-soundness gate (avoiding Best-of-$N$ Goodharting):** High-$T$ / multi-sample rollouts (`T = 0.6–0.8`, `n = 2–4`) are permitted **only** when a step has a machine-checkable oracle (parser, typechecker, PTC sandbox, `/whyBlocked`, Datalog gate). Subjective or unverifiable steps stay conservative (`T = 0.2–0.5` or majority vote / disagreement escalation) so sampling does not amplify plausible hallucinations; irreversible commits drop to `T = 0.0, n = 1`.
+- **Budgeted 4-tier escalation ladder (local Dory + frontier escalation):** A decoding preset is a compact tuple `(s0_id, K, T, top_p, presence_penalty)` rather than a separate fine-tune:
+  - **Tier 0 (Fast path):** Local Dory, `S0_default`, `K2`/`K4`, `T = 0.0`, `n = 1`. Commit immediately if the oracle passes.
+  - **Tier 1 (Batched `pass@k` attractor escape):** On first failure, rewind to the clean prefix (never leave failed generations in the live transcript), inject only the compact `/whyBlocked` witness, and run $B = 2\text{--}4$ parallel rolls at `T = 0.6–0.8` off the shared prefix KV. Use a **first-valid-lane-wins** early exit—canceling remaining lanes as soon as one lane emits `EOS` and passes the oracle.
+  - **Tier 2 (Basin-collapse breaker):** If the `witness` server detects $\ge 2$ rolls hitting the same normalized error signature, switch diversity axes orthogonally rather than cranking `T` past `1.0`: run parallel rolls across distinct **role `S0` states** (e.g., `S0_default`, `S0_explore`, `S0_skeptic`) with a pruned dead-end transcript.
+  - **Tier 3 (Frontier decision escalation):** When local tiers remain blocked and an online frontier LLM is available (within clearance rules), escalate the compact blackboard state and `/whyBlocked` witnesses for structural plan repair, then hand the revised subplan back to local Dory for execution.
+- **`S0 + D` training factorization (one `D` per domain, not one fine-tune per preset):** Standard teacher-forced SFT does not decode during training, so a single well-calibrated `D` adapter per domain serves all decoding presets—provided `D` is kept from extreme over-sharpening (via early stopping, mild label smoothing, or KL anchoring) so `T = 0.6–0.8` retains real sample diversity. Where on-policy RL/PG *does* depend on rollout temperature, keep `D` fixed and train a small library of hot-swappable `S0` initial states (~4 MB each in BF16 on Dory) to encode distinct exploration/precision stances.
+- **Local Dory batching economics & telemetry:**
+  - *Time:* Decode at $B = 1$ is memory-bandwidth-bound (streaming ~4B weights $K$ times per token). Batching $B = 4$ reads weights once per step, giving ~3×–3.5× throughput at ~1.1×–1.4× wall latency. Shared-`S0` Tier 1 runs prefill **once at $B = 1$** and broadcasts state to $B$ lanes; distinct-`S0` Tier 2 requires $B$-way prefill (use chunked prefill to keep peak activation RAM flat on 16 GiB hosts).
+  - *Space:* Weights are $O(1)$ in $B$; Dory's 11 GDP recurrent layers add only fixed $O(B)$ state (independent of context length $L$), and only 3 loop attention layers carry $O(B \cdot L_{\text{gen}})$ KV beyond the shared prompt prefix.
+  - *Reproducibility & free training pairs:* Because BF16 `GEMM` tiling can shift greedy outputs across batch sizes (observed in `s0-evo`), log `(model_id, s0_id, K, T, top_p, presence_penalty, batch_size, seed, witness_hash, verifier_pass, tokens)` to `telemetry` / `lineage-dag`. Every Tier 1/2 recovery where one lane passes and a sibling lane fails on the same prefix yields a verified `(chosen, rejected)` pair for offline `S0`/`D` preference or PG updates.
+
+---
+
+## 10. Open Design Questions for Next Iteration
 
 1. **Clearance-safe abduction (`/whyBlocked`):** How do we guarantee mathematically that an abductive explanation never leaks the *existence* of a `SECRET` precondition to a `PUBLIC` caller (non-interference of error messages)?
 2. **Signed provenance receipts vs. VM-only tainting:** If Server A signs `{ ref_hash, taint_label, provenance }` with its Ed25519 key (or issues a Biscuit token), Server B can independently verify that a `CONFIDENTIAL` artifact wasn't laundered by a buggy or compromised agent VM—at what latency and ergonomics cost?
@@ -222,3 +315,6 @@ In cloud KV-cache architectures, agent transcripts are usually treated as immuta
 6. **Retroactive reclassification & invalidation fan-out:** When a source document's clearance is elevated or its `ETag` changes, should derived memory entries be invalidated eagerly via server push/webhooks or lazily on read via lightweight `ETag`/label checks?
 7. **Role `S0` routing granularity:** Should the orchestrator switch role `S0` states only at subagent boundaries, or also mid-run between phases (e.g., *Abductive Explorer* → *Transactional Planner* → *Audit Reviewer*) while preserving the revised transcript?
 8. **Automated prune-vs-retain boundary:** What deterministic signal best separates a prunable local syntax/formatting failure from an environmental constraint that must stay visible in the prime transcript?
+9. **Witness signal-to-noise ratio:** How should Datalog witness routing rank or decay `"good to know"` observations so sibling workers receive high-leverage hazards without suffering alert fatigue?
+10. **Federated vs. single-authority blackboards:** In a multi-host Headscale mesh where machines may temporarily disconnect, should each host run a local CRDT/SQLite replica of the blackboard that syncs on reconnect, or route all lease acquisitions through a single lightweight Raft/Headscale-pinned coordinator?
+11. **Adapter calibration vs. `pass@k` diversity:** How much KL anchoring or label smoothing during single-`D` SFT preserves high Tier 1 `pass@4` diversity without sacrificing Tier 0 greedy syntax accuracy?
