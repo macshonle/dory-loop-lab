@@ -11,10 +11,16 @@ from .qwen_fetch import MODEL, REV
 
 
 class Cache:
-    def __init__(self, seq, limit, device):
+    def __init__(self, seq, limit, device, *, long_decode=False):
         self.width = max(map(len, seq))
         self.cap = self.width + limit
-        if not all(seq) or len(seq) > 8 or self.cap > 4096 or limit < 1:
+        if not all(seq) or limit < 1:
+            raise ValueError("Invalid decode request")
+        if long_decode:
+            if len(seq) > 2 or self.width > 4096 or limit > 32768:
+                raise ValueError("Invalid long decode request")
+            self.cap = ((self.cap + 1023) // 1024) * 1024
+        elif len(seq) > 8 or self.cap > 4096:
             raise ValueError("Invalid decode request")
         self.lengths = torch.tensor(list(map(len, seq)), dtype=torch.int32, device=device)
         self.col = torch.arange(self.cap, device=device)
