@@ -872,25 +872,40 @@ def prose_scores(source, graph, transfer):
     dg = [dory[i][1] for i in (3, 4, 0)]
     qg = [qwen[i][8] for i in (6, 7, 2, 1)]
     qp = [qwen[i][2] for i in (6, 7)]
+    # Match Joint runs across rates by their initialization, then bind the
+    # two before-and-after comparisons to the order in the abstract.
+    low, high = qwen[4:6], qwen[6:8]
+    q_before_after = []
+    for i, (before, after) in enumerate(zip(low, high, strict=True)):
+        seed = str(421 + i)
+        require(
+            (before[0], after[0]) == ("L" + seed, "J" + seed),
+            f"Match Qwen initialization {seed} across state rates",
+        )
+        q_before_after.extend([before[8], after[8]])
+        comparison = row("R08", 162 + 5 * i)
+        require(
+            comparison[0] == f"J{seed} vs D" and comparison[1].startswith("0/"),
+            f"Qwen Joint {seed} PTC successes must be a subset of D's",
+        )
+    best_qwen = max(int(r[8]) for r in qwen[1:4])
+    best_dory = max(int(r[1]) for r in dory[:3])
+    require(
+        best_qwen == int(qg[2])
+        and best_dory == int(dg[2])
+        and max(int(r[8]) for r in low) < best_qwen < min(int(r[8]) for r in high)
+        and best_dory < min(int(r[1]) for r in dory[3:]),
+        "Graph scores relative to the best standalone fit",
+    )
     sequence(
         0,
-        [
-            "80",
-            *dg,
-            "3e-6",
-            "1e-5",
-            "1e-4",
-            qwen[6][0][1:],
-            qwen[7][0][1:],
-            *qg,
-            qwen[7][0][1:],
-            qwen[1][2],
-            "172",
-            *qp,
-            "257",
-            "512",
-        ],
+        ["80", *q_before_after, qwen[2][8], *dg, qwen[1][2], "172", "257", "512"],
     )
+    frozen, state = row("R06", 265), row("R06", 266)
+    choices = [frozen[1], state[1]]
+    programs = [frozen[3], state[3]]
+    sequence(1, [*programs, *choices, "10.8", "3e-6", "1e-5", "1e-4"])
+    sequence(6, ["1e-4", *choices, *programs, "66"])
     first, second = (row("R08", i) for i in (385, 388))
     for counts, scores in zip((first, second), dory[1:3], strict=True):
         require(
@@ -905,7 +920,7 @@ def prose_scores(source, graph, transfer):
         first[3] == first[5] and int(second[3]) - int(second[5]) == 4,
         "Check earlier undefined-name failures",
     )
-    sequence(1, ["40", first[3], second[3], dory[3][3], dory[4][3]])
+
     sequence(
         3,
         [
