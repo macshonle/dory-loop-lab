@@ -78,3 +78,15 @@ Our preliminary experiments across Dory 2.0 4B (Apple Silicon MLX + RTX 4090 CUD
 | **Phase 1 (Weeks 1–2)** | Aim 1 causal audit (`run_rules` doc×retry×example, Qwen owner-call audit, Dory budget-signal & card-sampling controls) | Mac MLX + RTX 4090 | Definitive Aim 1 report / paper |
 | **Phase 2 (Weeks 3–6)** | Aim 2 Pilot 1 (`S_offset` vs `S0` vs `D` + Dory `K1`) & raw-logit Context/State Distillation | RTX 4090 (primary) + Mac MLX | Definitive Aim 2 three-surface & consolidation study |
 | **Phase 3 (Weeks 7–12)** | Aim 3 Go/`tsnet` + Datalog blackboard prototype, 4-tier batched escalation harness, and end-to-end `A3+` multi-server benchmark | Local mesh (Mac + Linux + mobile approver) | Open-source prototype + Aim 3 systems paper |
+
+---
+
+## 5. Future Efficiency & Mobile Deployment Route
+
+For memory- and bandwidth-constrained **mobile and edge devices**, two follow-on compression routes build directly on Dory's `14-24-14` architecture and Aim 2's raw-logit distillation pipeline:
+
+- **ReLU² FFN-Splitting MoE + Mixed-Precision QAT (Zero RAM Growth, Faster `K4` Decode):**
+  - Because Dory's 10 looped ReLU² FFNs are streamed **4× per token** at `K4` and are naturally sparse, partitioning existing FFN neurons into fine-grained routed experts (16–32 experts, top-4–6 active) keeps total parameters at **1.0× dense** while cutting active FFN weight reads by ~2.5×–3×.
+  - Pairing **4-bit QAT** on the routed FFN experts with **8-bit / BF16** on the 11 GDP recurrent projections, decay gates, and 3 attention layers (preventing recurrent error accumulation) targets a **~2.5–3.2 GB** footprint suitable for modern mobile RAM budgets, recovered in a single multi-day top-$k$ raw-logit self-distillation pass against frozen BF16 Dory `K4`.
+  - **10-minute zero-training gate (run first):** Profile frozen Dory `K4` to measure per-layer ReLU² zero rates, neuron co-activation clustering, and per-visit specialization ($k \in \{1..4\}$) before committing multi-day distillation compute.
+- **LoRA-MoE (`D_1..D_E` + lightweight router):** Keep in reserve strictly for regimes where 5–15 conflicting syntaxes/procedures must co-exist in a single generation stream and a single calibrated `D` + hot-swappable `S0`/`S_offset` portfolio hits destructive interference.
