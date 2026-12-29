@@ -43,10 +43,11 @@ Looped Depth in Two 4B Hybrid Models\par}
 % evidence: LIFTED-CAPS-V1:5-21,135-143,342-359 TRIAL-AUDIT:44
 \begin{abstract}
 \noindent
-Does greater inference depth help a language model reason about a
-problem or translate its solution into working tool calls? A failed
-execution can reflect either a flaw in the solution or a single
-invalid argument.
+Small language models can struggle to use tools even on problems
+they can solve in writing. A single invalid argument can cause a
+tool to reject a request. When deeper inference improves program
+accuracy, the gain may reflect better reasoning, more reliable tool
+calls, or both.
 % claim: abstract-joins
 With two passes through its recurrent block, Dory 2.0 4B correctly
 answered 36 of 40 questions about software dependency owners in
@@ -92,11 +93,10 @@ Dory lets us vary how often each token passes through a shared block
 of layers while keeping the weights fixed. On most ownership questions
 that Dory solved in code with four passes but missed with two, the
 two-pass program made exactly the argument error described above.
-Had the model needed the extra passes to work out who owned the
-dependencies? We addressed this question by comparing programs with
-written answers on the same graphs. A separate experiment withheld
-catalog records from the prompt to test whether the model could
-retrieve missing evidence.
+The written scores on the same graphs give a lower bound on how many
+of those questions Dory could already answer with two passes.
+A separate experiment withheld catalog records from the prompt to
+test whether the model could retrieve missing evidence.
 
 % evidence: LIFTED-CAPS-V1:37-48,342-359,395-417
 A written solution may take longer to state than a program that
