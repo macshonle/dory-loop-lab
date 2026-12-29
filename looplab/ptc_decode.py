@@ -61,9 +61,10 @@ class _Cache:
 
 
 class _CachedGDP(nn.Module):
-    def __init__(self, original, cache):
+    def __init__(self, original, cache, offset=None):
         super().__init__()
         self.original, self.cache = original, cache
+        self.offset = offset
 
     def forward(self, x, initial=None):
         m, c = self.original, self.cache
@@ -96,6 +97,10 @@ class _CachedGDP(nn.Module):
                   beta.contiguous(), state, out, c.lens, t],
             stream=torch.cuda.current_stream(x.device),
         )
+        # Read only. Neither the live recurrent state nor the causal tail
+        # contains the offset. The same physical site shares it across visits.
+        if self.offset is not None:
+            out = out + torch.einsum("bthk,hvk->bthv", q, self.offset)
         gated = out.flatten(2).to(x.dtype).float() * F.silu(m.z_proj(x).float())
         grouped = _rms(gated.reshape(b, t, hk, -1))
         return m.out_proj((grouped.flatten(2) * m.norm.weight).to(x.dtype))
@@ -138,7 +143,11 @@ class _CachedAttention(nn.Module):
 
 
 @contextmanager
-def _cached(net, cache):
+def _cached(net, cache, offsets=None):
+    if offsets and set(offsets) != {
+        str(b.site) for b in net.layers if b.kind == "D" and 15 <= b.site <= 38
+    }:
+        raise ValueError("Expected an offset per recurrent GDP site")
     saved = []
     try:
         for block in net.layers:
@@ -147,7 +156,12 @@ def _cached(net, cache):
                 raise ValueError("Cache requires unwrapped Dory mixers")
             if isinstance(m, (_GDP, _Attention)):
                 saved.append((block, m))
-                block.mixer = (_CachedGDP if isinstance(m, _GDP) else _CachedAttention)(m, cache)
+                if isinstance(m, _GDP):
+                    key = str(block.site)
+                    offset = offsets[key] if offsets and key in offsets else None
+                    block.mixer = _CachedGDP(m, cache, offset)
+                else:
+                    block.mixer = _CachedAttention(m, cache)
         yield
     finally:
         for block, m in saved:
@@ -197,15 +211,15 @@ class CudaGreedy:
 
     @torch.inference_mode()
     def decode(self, k, seq, limit):
-        if k not in (2, 4) or not seq or not all(seq) or limit <= 0:
-            raise ValueError("Expected K2/K4, nonempty prompts and a positive cap")
+        if k not in (1, 2, 4) or not seq or not all(seq) or limit <= 0:
+            raise ValueError("Expected K1/K2/K4, nonempty prompts and a positive cap")
         if len(seq) > 16 or max(map(len, seq)) + limit > 4096:
             raise ValueError("Batch or cache exceeds the tested PTC panel envelope")
         self.stream.wait_stream(torch.cuda.current_stream(self.device))
         start = time.perf_counter()
         with torch.cuda.stream(self.stream):
             cache = _Cache(list(map(len, seq)), max(map(len, seq)) + limit, self.device)
-            with _cached(self.net, cache):
+            with _cached(self.net, cache, getattr(self.update, "offsets", None)):
                 first = self._prefill(cache, k, seq)
                 finite = first.isfinite().all()
                 ids = first.argmax(-1)
