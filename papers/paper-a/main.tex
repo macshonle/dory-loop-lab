@@ -40,19 +40,21 @@ Auditing Programmatic Tool Calls and\\[3pt]
 Looped Depth in Two 4B Hybrid Models\par}
 \end{center}
 
-% evidence: LIFTED-CAPS-V1:5-21,135-143,342-359 TRIAL-AUDIT:44
+% evidence: LIFTED-CAPS-V1:5-21,62-73,135-143 TRIAL-AUDIT:44
 \begin{abstract}
 \noindent
 Small language models can struggle to use tools even on problems
 they can solve in writing. A single invalid argument can cause a
 tool to reject a request. When deeper inference improves program
 accuracy, the gain may reflect better reasoning, more reliable tool
-calls, or both.
+calls, or both. We tested Dory 2.0 4B, a language model in which
+inference depth is the number of times each token passes through
+the same block of layers.
 % claim: abstract-joins
-With two passes through its recurrent block, Dory 2.0 4B correctly
-answered 36 of 40 questions about software dependency owners in
-writing but solved none in code. Four passes raised the written
-score to 37 and the program score to 11. In 10 of those 11 cases,
+With two passes, Dory correctly answered 36 of 40 questions about
+software dependency owners in writing but solved none in code.
+Four passes raised the written score to 37 and the program score
+to 11. In 10 of those 11 cases,
 the two-pass program had supplied a list where the tool required a
 package name.
 % evidence: LIFTED-CAPS-V1:37,342-359
