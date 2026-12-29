@@ -4,7 +4,6 @@
 # ///
 """Plot the pinned Markdown tables with uv run --python 3.11 papers/paper-a/generate_figures.py."""
 
-import math
 import subprocess
 from pathlib import Path
 
@@ -102,8 +101,7 @@ class Figure(Canvas):
             self.rect(-2.6, -2.6, 5.2, 5.2, stroke=0, fill=1)
             self.restoreState()
 
-    def series(self, xs, ys, color):
-        dash = {BLUE: (), ORANGE: (4, 2), TEAL: (2, 2)}[color]
+    def series(self, xs, ys, color, dash=()):
         for i in range(1, len(xs)):
             self.rule(xs[i - 1], ys[i - 1], xs[i], ys[i], color, 1.5, dash)
         for x, y in zip(xs, ys, strict=True):
@@ -128,27 +126,43 @@ def depth(lines):
     schedules = ("K1", "K2", "K3", "K4", "K4@2", "K2-as-K4-tail")
     panels = [
         ("One-shot including store /172", "A1   One-shot programs (of 172)", 40, 10),
-        ("Program in both orders /80", "A2   Graph programs (of 80)", 60, 15),
+        ("Program in both orders /80", "A2   Graphs (of 80)", 80, 20),
     ]
-    c = Figure("depth", 166, "Verified successes by Dory schedule")
+    c = Figure("depth", 166, "Dory program and written successes by schedule")
     for left, (key, title, maximum, step) in zip((0, 239), panels, strict=True):
         values = [int(scores[key,][s]) for s in schedules]
         xs = [left + x for x in (33, 64, 95, 126, 166, 205)]
         c.label(left + 2, 157, title, 9.6, align="left", bold=True)
         c.shade(left + 144, 1, 80, 144)
         y = c.axis(left + 20, left + 223, 36, 132, maximum, step)
-        c.series(xs[:4], [y(n) for n in values[:4]], BLUE)
-        for x, s, n in zip(xs, schedules, values, strict=True):
-            color = BLUE if s in schedules[:4] else ORANGE
-            if color == ORANGE:
-                c.marker(x, y(n), color)
-            c.number(
-                x - (3 if s in ("K2", "K3") else 0),
-                y(n) + 10,
-                n,
-                color,
-                shaded=color == ORANGE,
-            )
+        # Dodge markers by series so the close K1 values remain legible.
+        offset = 4 if key == "Program in both orders /80" else 0
+        px = [x + offset for x in xs[:4]]
+        c.series(px, [y(n) for n in values[:4]], BLUE)
+        if offset:
+            wx = [x - offset for x in xs[:4]]
+            written = [int(scores["Written reasoning /80",][s]) for s in schedules[:4]]
+            c.series(wx, [y(n) for n in written], TEAL, (4, 2))
+            for x, s, n in zip(wx, schedules[:4], written, strict=True):
+                c.number(x, y(n) + (-10 if s == "K1" else 10), n, TEAL)
+            for x, label, color in (
+                (left + 119, "Program", BLUE),
+                (left + 178, "Written", TEAL),
+            ):
+                c.rule(
+                    x - 8, 157, x + 8, 157, color, 1.5, (4, 2) if color == TEAL else ()
+                )
+                c.marker(x, 157, color)
+                c.label(x + 11, 157, label, 8, color, "left")
+        for x, s, n in zip(px, schedules[:4], values[:4], strict=True):
+            if offset and s == "K1":
+                c.number(x + 11, y(n) + 8, n, BLUE)
+            else:
+                c.number(x, y(n) + 10, n, BLUE)
+        for x, n in zip(xs[4:], values[4:], strict=True):
+            c.marker(x, y(n), ORANGE)
+            c.number(x, y(n) + 10, n, ORANGE, shaded=True)
+        for x, s in zip(xs, schedules, strict=True):
             c.label(x, 23, "Tail" if s == schedules[-1] else s)
         c.label(left + 79.5, 8, "Native cycles", 8, MUTED)
         c.label(left + 184, 8, "Two-cycle exits", 8, MUTED)
@@ -198,7 +212,12 @@ def budgets(lines):
                 data = [thinking[key, str(b)] for b in limits]
             scores = [count(row[f"Pass /{n}"], n) for row in data]
             capped = [count(row[f"Capped /{n}"], n) for row in data]
-            c.series(xs, [y(score) for score in scores], color)
+            c.series(
+                xs,
+                [y(score) for score in scores],
+                color,
+                {BLUE: (), ORANGE: (4, 2), TEAL: (2, 2)}[color],
+            )
             row_y = 32 - 13 * j
             c.marker(left + 4, row_y, color)
             c.label(left + 11, row_y, label, 8, color, "left")
@@ -225,49 +244,46 @@ def compute(lines):
         "Model",
         "Policy",
     )
-    c = Figure("compute", 174, "Dory decoding policies on the same 40 tasks")
-    c.label(1, 165, "A4   Correct (of 40)", 9.6, align="left", bold=True)
+    c = Figure("compute", 174, "Dory sampling at equal nominal recurrent visits")
+    c.label(2, 165, "A4   Sampled programs", 9.6, align="left", bold=True)
     for x, label, color in (
-        (209, "Single response", BLUE),
+        (209, "First sample", BLUE),
         (310, "Oracle with verifier", ORANGE),
     ):
         c.marker(x, 165, color)
         c.label(x + 8, 165, label, 8.5, color, "left")
-
-    def x(seconds):
-        return 22 + (WIDTH - 28) * math.log(seconds / 110) / math.log(4000 / 110)
-
-    # Highlight the observed near-match in wall time, with fixed graphical padding.
-    paired = [
-        x(float(costs["All", model, policy]["Wall s"]))
-        for model, policy in (("K4", "greedy"), ("K2", "pass@2"))
-    ]
-    c.shade(min(paired) - 5.5, 34, max(paired) - min(paired) + 11, 115)
-    y = c.axis(22, WIDTH - 6, 34, 149, 20, 5)
-    for tick in (125, 200, 300, 450, 600, 900, 1200, 1800, 2400, 3600):
-        c.rule(x(tick), 34, x(tick), 30, MUTED)
-        c.label(x(tick), 22, f"{tick:,}", 8, MUTED)
-    c.label(WIDTH / 2, 6.5, "Batch wall time in seconds (log scale)", 8.5, MUTED)
-    for model in ("K2", "K4"):
-        for policy in ("greedy", "thinking", "pass@1", "pass@2", "pass@4"):
+    c.label(2, 141, "Nominal visits", 8.5, MUTED, "left", bold=True)
+    c.label(87, 141, "Policy", 8.5, MUTED, "left", bold=True)
+    c.label(158, 141, "Correct (of 40)", 8.5, MUTED, "left", bold=True)
+    c.label(317, 141, "Batch wall time (s)", 8.5, MUTED, "left", bold=True)
+    for y in (131, 77, 23):
+        c.rule(1, y, WIDTH - 1, y)
+    scales = ((158, 120, 15, 5), (317, 117, 1000, 250))
+    for left, length, maximum, step in scales:
+        for tick in range(0, maximum + 1, step):
+            x = left + tick * length / maximum
+            c.rule(x, 23, x, 131, GRID if tick else MUTED)
+            c.label(x, 11, f"{tick:,}", 8, MUTED)
+    for i, visits in enumerate((4, 8)):
+        center = 104 - 54 * i
+        c.label(36, center, visits, 11, bold=True)
+        for depth, offset in ((4, 12), (2, -12)):
+            model = f"K{depth}"
+            draws = visits // depth
+            policy = f"pass@{draws}"
             row = costs["All", model, policy]
-            sx = x(float(row["Wall s"]))
-            score = count(row["Correct"], 40)
-            sy = y(score)
-            color = ORANGE if policy in ("pass@2", "pass@4") else BLUE
-            c.marker(sx, sy, color)
-            right = policy in ("thinking", "pass@1") or (
-                model == "K2" and policy == "pass@4"
-            )
-            dx = -7 if right else 7
-            c.label(
-                sx + dx,
-                sy + (6 if not score else 0),
-                f"{model} {policy}  ·  {score}",
-                8.5,
-                color,
-                "right" if right else "left",
-            )
+            y = center + offset
+            color = BLUE if draws == 1 else ORANGE
+            c.marker(78, y, color)
+            c.label(87, y, f"{model} {policy}", 8.5, INK, "left")
+            values = (count(row["Correct"], 40), float(row["Wall s"]))
+            for value, (x, width, maximum, _) in zip(values, scales, strict=True):
+                length = width * value / maximum
+                c.setFillColor(HexColor(color))
+                c.rect(x, y - 4.5, length, 9, stroke=0, fill=1)
+                label = str(round(value))
+                half_width = pdfmetrics.stringWidth(label, "VeraBd", 8.5) / 2
+                c.number(x + length + 5 + half_width, y, label, INK)
     c.save()
 
 

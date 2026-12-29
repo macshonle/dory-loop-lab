@@ -8,11 +8,12 @@
 \fi
 \usepackage{amsmath,amssymb,graphicx,booktabs,microtype,xcolor}
 \usepackage[authoryear,round]{natbib}
+\usepackage{listings}
 \usepackage{hyperref}
 \definecolor{ink}{HTML}{152F45}
 \definecolor{teal}{HTML}{07665E}
 \hypersetup{colorlinks=true,linkcolor=ink,citecolor=teal,urlcolor=teal,
- pdftitle={Auditing Programmatic Tool Calls and Looped Depth in Small Language Models}}
+ pdftitle={Auditing Programmatic Tool Calls and Looped Depth in Two 4B Hybrid Models}}
 \urlstyle{same}
 \newcommand{\lead}[1]{\par\smallskip\noindent{\bfseries\color{ink}#1}\enspace}
 \newcommand{\panelcaption}[1]{\caption{\small #1}}
@@ -20,8 +21,6 @@
 \newcommand{\paired}[2]{#1 & \(#2\)}
 \newcommand{\digest}[1]{{\ttfamily\scriptsize #1}}
 \newcommand{\revision}[1]{{\ttfamily\small #1}}
-\newcommand{\replay}[4]{#1 & #2 & Journal & \digest{#3}\\
-                         &    & Trials  & \digest{#4}\\}
 \newcommand{\reportlink}[2]{\href{https://github.com/macshonle/dory-loop-lab/blob/9b09ec1d26d7fba23d45faa8a3d8d3ecfc1dd952/reports/#1.md}{#2}}
 \setlength{\parindent}{1.1em}
 \setlength{\parskip}{1.5pt}
@@ -38,26 +37,25 @@
 \begin{center}
 {\LARGE\bfseries\color{ink}
 Auditing Programmatic Tool Calls and\\[3pt]
-Looped Depth in Small Language Models\par}
+Looped Depth in Two 4B Hybrid Models\par}
 \end{center}
 
-% evidence: LIFTED-CAPS-V1:3-39,209-212,311-314,354-359 EXTERNAL-QWEN35-4B:1-7,51
+% evidence: LIFTED-CAPS-V1:3-39,135-143,209-212,255-260,275,311-314,354-359 EXTERNAL-QWEN35-4B:1-7,51
 \begin{abstract}
 \noindent
-Does a model that can return a supplied fact know how to retrieve it?
-Frozen Dory 2.0 4B and Qwen3.5-4B wrote correct programs for all 84
-supplied records. With the records hidden, four-cycle Dory (K4) verified
-14 lookups and Qwen verified none. Across 172 one-shot tool attempts,
-Dory improved from 12 successes at two cycles to 36 at four. Exiting
-halfway through K4 produced repetitive, unfinished output on all 216
-distinct tool and graph prompts. Giving the second visit K4's terminal
-condition restored completion but recovered 0/24 additional tool successes
-and 0/11 additional graph joins. The response budget reversed the ranking of
-Qwen's answer formats. Raising the graph response limit from 192 to 1,024 tokens
-took Qwen's written answers from 40/80 to 77/80, ahead of its verified
-programs (65/80) and close to K4's written answers (75/80).
-These controls distinguish the ability to finish a response from the
-ability to execute a grounded solution.
+Frozen Dory 2.0 4B showed a program-specific gain with depth. From two
+cycles (K2) to four (K4), one-shot tool successes rose from 12 to 36
+in 172 attempts from 136 prompts. Those 36 successes include 14 autonomous
+lookups. On owner joins, verified programs rose from 0/40 to 11/40,
+while written answers changed from 36/40 to 37/40 (74 to 75 on all
+80 graphs). Giving a two-cycle run K4's first and last conditions
+recovered none of the additional program successes. Separately, a
+short output limit reversed the ranking of two ways to solve the same
+graphs with Qwen3.5-4B. At 192 tokens, all 40 written joins hit the cap.
+At 1,024 tokens, 37 finished and all were correct. Written answers
+rose from 40/80 to 77/80, overtaking verified programs (65/80).
+The apparent advantage of symbolic execution depended on how
+much space the model had to write an answer.
 \end{abstract}
 
 \section{Introduction}
@@ -78,26 +76,26 @@ We vary who supplies the evidence, which computations a program can
 delegate, and how long the response can run. Within a looped model we
 also vary how often the same layers process each token. We call the
 native Dory schedules K1 through K4, in order of increasing cycles.
-An early exit
-changes the signal reaching the output layers, so we test a second
+An early exit changes the signal reaching the output layers, so we test a second
 shortcut that preserves the usual final signal.
 
-% evidence: LIFTED-CAPS-V1:35-50
-The practical question is where to spend more inference time. In a
-small paired comparison, one greedy K4 response solved more tasks than
-two sampled K2 responses at nearly the same elapsed time. Four K4 draws
-offered the highest score with a verifier. The benefit depends on which
-tasks can be checked before acting and on whether the comparison counts
-the cost of selection.
+% evidence: LIFTED-CAPS-V1:7-21,27-38,58-60,135-143,166
+A useful depth comparison needs a task on which the same model can
+already solve the underlying problem. K2 wrote the correct answer to
+most owner questions but produced no passing join programs. That
+discrepancy lets us ask which calls change when K4 succeeds. It also
+cautions against describing a gain in executable programs as a general
+gain in reasoning. Qwen provides an external check. Its programs
+outscored K4 on joins and trailed it on reachability. Its written
+answers show why the output limit matters even with fixed weights.
 
-% evidence: LIFTED-CAPS-V1:7-21,31,35-38,58-60
-Across checkpoints we find no single winner. K4 leads on one-shot
-tools and on tasks attempted with private thinking. Qwen leads on
-graph programs. Even that result combines an advantage on owner
-joins with a deficit on reachability. We therefore use the same
-questions to compare procedures, report where the gains occur and
-test how sensitive they are to counting whole task families instead
-of individual questions.
+% evidence: LIFTED-CAPS-V1:395-427
+We also ask how to spend a fixed number of recurrent visits per token.
+Under the same sampling policy, a deeper run solved more tasks than
+twice as many shallow draws at both allocations tested. We report
+elapsed time separately because prompt processing, output length and
+batching change the actual cost. A system that draws multiple scripts
+also needs a way to select a correct one.
 
 \newpage
 \section{Experimental design}
@@ -131,12 +129,11 @@ the architecture and pretraining history.
 
 % evidence: LIFTED-CAPS-V1:5,56-60,255,275,393-399 DEPTH-PTC-AUDIT:10-12,114-129
 \lead{Units of analysis.}
-A1 compares responses to supplied records with autonomous retrieval.
-Its full one-shot panel includes those autonomous attempts once. A2
-compares direct and programmatic solutions to dependency graphs. A4
-compares decoding policies on selected tasks from both panels.
-Table~\ref{tab:units} identifies the repeated observations. We report
-each panel separately.
+A1 compares responses to supplied records with autonomous lookup.
+A2 compares direct and programmatic graph solutions. A3 is reserved
+for a companion study of hypermedia interfaces. A4 compares decoding
+policies on selected A1 and A2 tasks. The panels overlap
+(Table~\ref{tab:units}), so we never pool their scores.
 
 % evidence: LIFTED-CAPS-V1:5,58-60,218,255,275 DEPTH-PTC-AUDIT:10-12,114-129
 \begin{table}[!ht]
@@ -156,40 +153,43 @@ can yield several graded attempts, and a task can require multiple executions to
 \label{tab:units}
 \end{table}
 
-% evidence: LIFTED-CAPS-V1:62-81
-\lead{Checking the depth intervention.}
-Before the model runs, a synthetic FP32 fixture with Dory's full layer
-layout checked the conditioning changes against a PyTorch reference.
-Across the two shortcuts and native K2, maximum absolute logit error
-was below \(\sci{7.16}{-7}\) for prefill and a cached step. This tests
-the implementation on a small fixture. It cannot establish identical
-outputs on other hardware.
+% evidence: PTC:24-26,42-52 PTC-BASELINE:111-130 LIFTED-CAPS-V1:255-273
+\lead{What varies in A1.}
+A \emph{template} specifies a task's operations and dependencies.
+Changing a seed or renaming tools and arguments preserves the template.
+The \emph{store} uses one catalog lookup template. \emph{Knowledge}
+tasks use synthetic entities, documents and distractors.
+\emph{Workflows} require paginated reads, account checks and ticket
+creation. A timed-out write may already have committed.
+\emph{Held-out} knowledge and workflows use distinct task graphs and
+seeds from the development split. No weights change. One-shot prompts
+add a fixed unrelated example per family to the rules, schemas and
+task (Appendix~\ref{app:prompt}).
 
 % evidence: LIFTED-CAPS-V1:31,58-60,145,255,318,431 EXTERNAL-QWEN35-4B:56-67
 \lead{Decoding and inference.}
-Unless specified, decoding is greedy with private thinking disabled
-and a 1,024-token allowance. Native end-of-text or turn-end must arrive
-by the last allowed token. A capped response fails even if its prefix
-looks usable. There are no repairs. We report wins and losses (W/L)
-on discordant pairs, with two-sided exact McNemar tests. To assess
-dependence we also sign each group's net change, drop ties and use a
-two-sided exact sign test. Reused tasks, few groups and multiple
-unadjusted comparisons make these exploratory tests. The two graph
-families in particular offer little power to detect transfer.
+Except where noted, decoding is greedy with private thinking disabled
+and a 1,024-token limit. A native stop must arrive by the last token.
+Capped prefixes fail. There are no repairs. We use two-sided exact
+McNemar tests on discordant item pairs (W/L). For A1 and A4 we also
+sign net changes within groups and drop ties for a two-sided exact
+sign test. For A2 we report counts within each family. Tests are
+exploratory and unadjusted on reused tasks.
 
 \newpage
 \section{Supplying a record and retrieving it}
 \label{sec:store}
-% evidence: LIFTED-CAPS-V1:58-60,218-226,259-263 EXTERNAL-QWEN35-4B:60-61,112-116 DEPTH-PTC-AUDIT:120-121
-A1 uses 20 long-tail PopQA questions \citep{popqa}, 24 USGS
-questions and 20 subjects with both original and edited records.
-Following work on knowledge conflicts \citep{longpre}, a \emph{switch}
-requires both answers to track the record. With the record visible we
-score five choices at one logit position, pooling bare and space-prefixed
-letters by log-sum-exp. We also request exact text or a script returning
-that text, preserving case, punctuation and whitespace. With the record
-hidden, the same script runs on both versions of an edited subject.
-It must obtain the required evidence in order and return the exact value.
+% evidence: STORE-CONTROL:3,39-43 PTC-BASELINE:117-123 LIFTED-CAPS-V1:58-60,218-226,259-263 EXTERNAL-QWEN35-4B:60-61,112-116 TRIAL-AUDIT:5-17
+With the record visible, all 84 scripts per native configuration
+simply returned a literal string from the prompt. This checks copying
+and return syntax. With the record hidden, the script must search for
+the subject, identify its property and read the edge in order. Following
+work on knowledge conflicts \citep{longpre}, we edit records for 20
+subjects. A \emph{switch} requires both versions to pass. Autonomous
+lookup reuses one script across versions. Supplied prompts change
+with the record (Table~\ref{tab:store}). The choice control pools bare
+and space-prefixed letter scores at one position by log-sum-exp.
+Free text and script returns must match the visible value exactly.
 
 % evidence: LIFTED-CAPS-V1:218-236,531-544
 \begin{table}[!ht]
@@ -208,30 +208,29 @@ Qwen & 80/16 & 84/20 & 84/20 & 0/0  & \paired{0/20}{\sci{1.91}{-6}}\\
 \bottomrule
 \end{tabular*}
 \panelcaption{A1. Each score gives correct snapshots (of 84) / complete switches
-(of 20). W/L counts lookup gains and losses against the supplied script on switches. No generation
-here hit the cap. Uniform guesses score 20\% per choice and 4\% per independent
+(of 20). W/L counts lookup gains and losses against the supplied script on switches. No response capped. Uniform guesses score 20\% per choice and 4\% per independent
 pair. Text and scripts lack a uniform baseline. A no-call lookup cannot pass.}
 \label{tab:store}
 \end{table}
 
-% evidence: LIFTED-CAPS-V1:218-236,249-251,261-263
-Every model could copy the supplied values and express a simple return
-(Table~\ref{tab:store}). The lookup gap persists
-when counting one sign per subject (K4, 0/52, \(p=\sci{4.44}{-16}\))
-or per property (0/9, \(p=0.00391\)). K4 solved 10/20 PopQA lookups
-and 0/24 USGS lookups. It beat K3 on snapshot totals but completed
-fewer switches. There were 11 gains and 8 losses by snapshot
-(\(p=0.648\)). The harder condition adds search, argument construction
-and evidence checks together, so the gap cannot identify one missing skill.
+% evidence: PTC-BASELINE:10-16 STORE:175-191 PTC:54-68 TRIAL-AUDIT:19-25 LIFTED-CAPS-V1:218-236,259-263
+\lead{Where retrieval stopped.}
+In both the earlier and current runs K4 found 64/64 subjects. For
+long-tail PopQA \citep{popqa}, it observed the right property on
+15/20 and completed 10 reads. For edited subjects it reached the
+property on 14/20 but completed only 2 switches. On USGS it observed
+the property on 0/24 and completed no reads. These questions share
+one relation. A hand-written lookup passed 64/64 in each catalog,
+including USGS. Separate reference programs passed all 88 knowledge
+and workflow cases.
 
-% evidence: LIFTED-CAPS-V1:35-36,255-285,291-307 DEPTH-PTC-AUDIT:10-12
-\lead{Where programs fail.}
-Adding 56 knowledge and 32 workflow attempts gives
-Table~\ref{tab:outcomes}. Scripts are reused across hidden timeout
-outcomes. No model solved a held-out workflow in this panel. K4 and Qwen each lost
-one attempt to extraction or syntax. Both lost many more to schema
-or grounding checks. K4's 36 passes comprise 14 store, 18 knowledge
-and 4 workflow attempts. All 9 Qwen passes were knowledge tasks.
+% evidence: LIFTED-CAPS-V1:255-285,291-307 PTC-BASELINE:3-8,68-73,124-130 TRIAL-AUDIT:5-17
+\lead{Example dependence and transfer.}
+Earlier, K2 and K4 each scored 0/172 without an example. With one
+example they scored 12 and 36, totals repeated at the longer limit
+(Table~\ref{tab:outcomes}). K4's 36 include 14 store, 18 knowledge
+and 4 workflow attempts. On held-out knowledge K4 passed 2/24 and
+all others 0/24. Every schedule scored 0/16 on held-out workflows.
 
 % evidence: LIFTED-CAPS-V1:275-285,307
 \begin{table}[!ht]
@@ -251,7 +250,7 @@ Qwen & 1 & 13 & 97 & 24 & 28 & 9 & 0/172\\
 \end{tabular*}
 \panelcaption{One primary outcome per attempt. Syntax includes extraction,
 runtime includes budgets and caps, grounding includes schema errors, and state
-includes forbidden actions. Caps repeat a subset. K4 gained 27 over Qwen with
+includes forbidden actions. Caps also appear separately. K4 gained 27 over Qwen with
 no losses (item \(p=\sci{1.49}{-8}\), template \(p=0.0078\)).}
 \label{tab:outcomes}
 \end{table}
@@ -280,14 +279,17 @@ other teams. No single team uniquely identifies an option.
 
 % evidence: LOGIC-V2:60-76 LIFTED-CAPS-V1:58-60,121-131,135-143
 An independent walk checked the targets. All 180 off-root starts on
-the target join chains returned proper subsets. The reference program
-passed 80/80 in each order and a null return passed 0/80. The model
-sees the same facts, five choices and an unrelated reachability example.
-The direct control has eight tokens to return a letter. Written reasoning
-allows a visible derivation with the letter alone on the final nonempty
-line. A program must return the letter after a qualifying query from
-the requested start. We run the identical script again with both result
-lists reversed. Passing requires success in both orders.
+the target join chains returned proper subsets. Reference and null
+programs scored 80/80 and 0/80 in each order. All prompts include
+the same facts, five choices and a \emph{reachability} example.
+Native Dory programs used the demonstrated call to solve 40/40
+reachability tasks at every depth. Joins test transfer to a different
+operation. We did not vary the example, so its effect is unknown.
+
+The eight-token control requires a letter. Written reasoning ends with
+a letter on its own line. Programs must return it after a successful
+reach or owner query from the given root and pass again when both
+result lists reverse. One script serves both executions.
 
 % evidence: LIFTED-CAPS-V1:121-153,189-205
 \begin{table}[!ht]
@@ -309,103 +311,99 @@ Qwen & 16 & 77 & 37 & 3 & 65 & 34 & \paired{2/14}{0.00418}\\
 for 40. All written caps were joins, and no direct answer or program in
 these rows capped. Uniform guessing matches 20\% of labels in expectation.
 Replaying a fixed letter preserves those odds, but a no-call program
-earns zero. Family tests give \(p=1\) for each Dory row and \(0.5\) for Qwen.}
+earns zero. W/L counts program gains and losses against writing.}
 \label{tab:graphs}
 \end{table}
 
-% evidence: LIFTED-CAPS-V1:37-38,121-143,166-170,205
-\lead{A model ranking depends on the operation.}
-Qwen led K4 on programs (65 vs.\ 51, 25/11, \(p=0.0288\), family
-\(p=1\)). It solved 34 joins to K4's 11 but only 31 reachability
-questions to K4's 40. No pass decision changed with list order.
-This check cannot exclude heuristics that use only part of an owner set.
-Written answers were close (77 vs.\ 75, 4/2, \(p=0.688\)), with 37
-joins each (Table~\ref{tab:graphs}). This comparison does not establish
-equivalence.
+% evidence: LIFTED-CAPS-V1:37-38,121-143,166-170,174-183,205
+\lead{Which operation matters?}
+Qwen led K4 on programs (65 vs.\ 51, 25/11, \(p=0.0288\)).
+It solved 34 joins to K4's 11 but only 31 reachability questions to
+K4's 40. Written scores were close (77 vs.\ 75, 4/2, \(p=0.688\)),
+with 37 joins each (Table~\ref{tab:graphs}).
 
-% evidence: LIFTED-CAPS-V1:135-143,174-183
-\lead{Depth of the graph.}
-K4's program solved 2, 1, 3 and 5 joins out of ten at increasing
-hop counts. Qwen solved 10, 8, 8 and 8. These small cells give little
-reason to read the aggregate gap as a simple penalty per extra hop.
-The change from reachability to owner sets is the clearer distinction.
+% evidence: LIFTED-CAPS-V1:38,174-179 TRIAL-AUDIT:27-42
+\lead{What the traces show.}
+Qwen's reachability programs passed 9, 9, 3 and 10 of ten at
+3 through 6 hops. All seven five-hop misses failed on the first
+\texttt{query\_reach} call. Only \texttt{start} was allowed. Four
+added \texttt{depth}, two added \texttt{limit} and one added both
+\texttt{depth} and \texttt{relation}. Across all schedules, 357 of
+560 programs returned normally. Of 280 returning the right letter,
+zero lacked qualifying evidence. Reversing the lists changed no pass
+decision. Neither check proves that the code used all returned facts.
 
 \newpage
-\section{Do the extra cycles matter?}
+\section{Depth gains concentrate in programs}
 \label{sec:depth}
-% evidence: LIFTED-CAPS-V1:62-75
-Dory executes layers 1--14 once, repeats layers 15--38, then executes
-layers 39--52 once. Native visit \(i\) of \(K\) receives progress \(i/K\)
-and budget \(K/4\) \citep{elr,doryarch}. Thus K2 differs from a halfway
-exit at K4. Write \((i,K)\) for the inputs to that conditioner. K4@2
-uses \((1,4),(2,4)\). \mbox{K2-as-K4-tail} (Tail) uses \((1,4),(4,4)\).
-Both run two physical visits, preserve separate cache slots and use
-the last condition for the output layers. The model still counts the actual visits at the loop boundary.
+% evidence: LIFTED-CAPS-V1:7-16,135-143,166,195,255-260,297-298
+From K2 to K4, one-shot successes rose from 12 to 36 (24/0,
+\(p=\sci{1.19}{-7}\), \(p=0.03125\) across 12 templates). On joins, verified
+programs rose from 0/40 to 11/40 (11/0, \(p=0.000977\)). Written
+reasoning barely moved, from 74 to 75 overall (4/3, \(p=1\))
+and 36 to 37 on joins (Figure~\ref{fig:depth}). The written scores
+already left little room for improvement.
 
-% evidence: LIFTED-CAPS-V1:5-16,27-31,121-131,275-285,529-544
+% evidence: LIFTED-CAPS-V1:7-16,121-143,279-285 TRIAL-AUDIT:44
 \begin{figure}[!ht]
 \centering
 \includegraphics[width=\linewidth]{figures/depth.pdf}
-\panelcaption{Verified Dory programs. Lines connect native schedules.
-The shaded controls use two visits each. K4@2 capped on all 136 distinct
-one-shot prompts and all 80 graphs. Tail capped on none.}
+\panelcaption{Native Dory programs and written answers (dashed).
+Both two-visit controls in the shaded region generated programs only.
+Tail denotes K2-as-K4-tail.}
 \label{fig:depth}
 \end{figure}
 
-% evidence: LIFTED-CAPS-V1:27-31,129-130,209-212,283-284,300,303,309-314,529-544
-\lead{Termination and recovery.}
-K4@2 hit the 1,024-token cap on 216/216 generations, all with
-repetitive tails.
-At least half the 125 overlapping four-token sequences in the last 128
-tokens had occurred earlier in that window. Tail restored 100\%
-generation completion (Figure~\ref{fig:depth}). It still passed only
-9/172 tool attempts and 40/80 graph programs. Of the tasks K4 solved
-that native K2 missed, Tail recovered 0/24 on tools and 0/11 on graphs.
-All 11 graph gains were joins. Tail also lost three K2 tool successes,
-so K4 gained 27 attempts over Tail (Table~\ref{tab:depth}).
+% evidence: TRIAL-AUDIT:44 LIFTED-CAPS-V1:27,38
+On all 11 joins that K4 gained, it queried reachability and called the
+owner rule with the original root string. On 10 of these items K2
+passed the entire reachability array as the root and the tool rejected
+it. The remaining K2 program failed to parse.
 
-% evidence: LIFTED-CAPS-V1:7-16,121-143,189-205,255-260,291-307
+% evidence: LIFTED-CAPS-V1:62-75
 \begin{table}[!ht]
 \centering\small
-\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrrrr@{}}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lccccc@{}}
 \toprule
-& & Passes & \multicolumn{2}{c}{Items} & \multicolumn{2}{c}{Templates}\\
-\cmidrule(lr){4-5}\cmidrule(l){6-7}
-Panel & Comparison & First to second & W/L & \(p\) & W/L & \(p\)\\
+Schedule & Visit 1 & Visit 2 & Visit 3 & Visit 4 & Exit\\
 \midrule
-A1 & K2 to K4 & \(12\to36\) & \paired{24/0}{\sci{1.19}{-7}} & \paired{6/0}{0.03125}\\
-   & K3 to K4 & \(28\to36\) & \paired{17/9}{0.169} & \paired{5/0}{0.0625}\\
-   & Tail to K4 & \(9\to36\) & \paired{27/0}{\sci{1.49}{-8}} & \paired{7/0}{0.0156}\\
-   & K4 to Qwen & \(36\to9\) & \paired{0/27}{\sci{1.49}{-8}} & \paired{0/8}{0.0078}\\
-\midrule
-A2 & K2 to K4 & \(40\to51\) & \paired{11/0}{0.000977} & \paired{1/0}{1}\\
-   & Tail to K4 & \(40\to51\) & \paired{11/0}{0.000977} & \paired{1/0}{1}\\
+K1 & (1,1) & --- & --- & --- & (1,1)\\
+K2 & (1,2) & (2,2) & --- & --- & (2,2)\\
+K3 & (1,3) & (2,3) & (3,3) & --- & (3,3)\\
+K4 & (1,4) & (2,4) & (3,4) & (4,4) & (4,4)\\
+K4@2 & (1,4) & (2,4) & --- & --- & (2,4)\\
+K2-as-K4-tail & (1,4) & (4,4) & --- & --- & (4,4)\\
 \bottomrule
 \end{tabular*}
-\panelcaption{W/L favors the second model. A1 groups 172 attempts by 12
-templates, pooling the store and keeping renamed calls with their originals.
-A2 groups 80 graphs by two families.}
-\label{tab:depth}
+\panelcaption{Each pair (cycle \(i\), budget \(K\)) selects progress \(i/K\)
+and budget \(K/4\). Layers 1--14 run once, 15--38 repeat and 39--52
+use the exit condition once \citep{elr,doryarch}. Each physical visit
+retains its own cache.}
+\label{tab:schedule}
 \end{table}
 
-% evidence: LIFTED-CAPS-V1:27-31,62-75
-The extra cycles appear to help beyond the choice of exit signal.
-Tail changes both the second visit and the exit. Its final condition
-acts on different hidden states, so the comparison cannot assign the
-gain to a particular cycle or rule out other two-visit schedules.
+% evidence: LIFTED-CAPS-V1:27-31,62-73,121-131,198-201,209-212,279-285,300-303,309-314,529-544
+\lead{What the shortcuts test.}
+Neither native K2 nor K4 hit a program generation cap, so termination
+cannot explain their gap. K4@2 hit the cap with repetitive tails on 216/216 prompts.
+Tail's unusual \((1,4)\) to \((4,4)\) jump restored 100\% completion
+(Table~\ref{tab:schedule}) but scored below K2 on tools (9 vs.\ 12).
+It recovered 0/24 K4 tool gains and 0/11 graph gains. K4 beat Tail
+36 to 9 on tools (27/0, template \(p=0.0156\)) and 51 to 40 on
+graphs (11/0, \(p=0.000977\)). This particular shortcut fails.
+It changes both the second visit and the states reaching the exit,
+leaving depth and conditioning confounded.
 
 \newpage
 \section{When truncation changes the ranking}
 \label{sec:budgets}
 % evidence: LIFTED-CAPS-V1:54-60,316-325,361-391
-For each virtual budget \(b\), we credit a response only if the full
-answer passed and its native stop arrived by \(b\), inclusive. These
-are nested cuts of one decode. They measure the effect of censoring a
-fixed response, leaving open how a model might respond to a shorter
-deadline stated in its prompt. For K2, K4 and Qwen the old cutoffs
-reproduced all 480 graph pass and cap decisions and all 120 thinking
-pass, cap and closure decisions by task. Agreement concerns flags,
-without requiring identical generated strings.
+Each virtual cutoff reuses the same generation. A pass requires a
+correct response and a native stop by that token, inclusive. This
+measures censoring, leaving the effect of a deadline in the prompt
+open. For K2, K4 and Qwen the old limits reproduced the pass and cap
+flags for all 480 graph and 120 thinking responses, plus all thinking
+closure flags. We compared only the flags.
 
 % evidence: LIFTED-CAPS-V1:318-322,342-359,361-375
 \begin{figure}[!ht]
@@ -420,10 +418,10 @@ at zero at 2,048 tokens. The vertical scales and denominators differ.}
 
 % evidence: LOGIC-V2:3-5,26,36 EXTERNAL-QWEN35-4B:32,197-207,228-243 LIFTED-CAPS-V1:37,135-153,342-359
 \lead{Written reasoning overtakes Qwen's programs.}
-With 192 tokens, K4 programs beat short direct answers (49 vs.\ 16)
+With 192 tokens, K4 programs beat eight-token answers (49 vs.\ 16)
 but trailed extended answers (62). Qwen showed the opposite ordering
 against extended answers. Its programs scored 65/80 and written answers
-40/80 (34/9 in favor of programs, \(p=0.000170\), family \(p=1\)). All 40 written
+40/80 (34/9 in favor of programs, \(p=0.000170\)). All 40 written
 joins capped. At 512 tokens, written answers reached 71/80, including
 31 joins. At 1,024 they reached 77/80, including 37/40 joins.
 Every completed Qwen written join was correct. Its programs stayed at
@@ -431,46 +429,60 @@ Every completed Qwen written join was correct. Its programs stayed at
 
 % evidence: LIFTED-CAPS-V1:37-38,135-153,342-359
 At 1,024 tokens, Qwen gained 14 and lost 2 by switching to writing
-(\(p=0.00418\), family \(p=0.5\)). The overall advantage includes
+(\(p=0.00418\)). The overall advantage includes
 nine reachability gains without a loss. On joins alone the split was
 5/2 (\(p=0.453\)). A matched output ceiling still leaves different
 prompt lengths, tool access and realized costs.
 
-% evidence: LIFTED-CAPS-V1:39,60,361-375,527-544
-\lead{Private thinking has a different failure mode.}
-In A4, native thinking uses greedy decoding and a total limit of 8,192
-tokens. We require one closing boundary and grade only the final program.
-K2 and K4 reached their final scores by 4,096 tokens. At 8,192 both
-closed all 40 spans, but K4 passed only 13 tasks. Qwen passed none at
-any cutoff. It still capped on all ten joins and four workflows. Seven
-join tails and no workflow tails met the repetition rule.
+% evidence: LIFTED-CAPS-V1:39,60,361-375,527-544 TRIAL-AUDIT:48-56
+\lead{Apply the same caution to private thinking.}
+A4 uses each model's native thinking mode with matched greedy decoding
+and an 8,192-token limit. We grade only the program after a single
+closing tag. K2 and K4 reached their final scores by 4,096 tokens,
+with 39/40 spans closed apiece. Both closed all 40 by 8,192.
+Qwen's 0/40 describes a failure under this policy. It capped on 10/10
+joins and four workflows. Joins account for 9/13 K4 passes.
+On the other 30 tasks, K4 passed 4 and Qwen 0 (4/0, \(p=0.125\)).
+
+% evidence: QWEN-CARD:1-2
+The \href{https://huggingface.co/Qwen/Qwen3.5-4B/blob/851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a/README.md}{Qwen model card}
+\citep{qwen35} recommends sampling, with a presence penalty of 1.5
+for general thinking and 0.0 for precise coding. It suggests 32,768
+output tokens for most queries. These settings remain untested here.
 
 \newpage
 \section{Spending inference time on depth, thinking or samples}
 \label{sec:compute}
 % evidence: DEPTH-PTC-AUDIT:114-129 LIFTED-CAPS-V1:58-60,395-399,419-431
-We drew the A4 subset by task identity (seed 50421), without filtering
-on outcomes or lengths. Each stratum contributes ten tasks. We test
-ordinary lookups, paired edits, workflows and owner joins. Each draw starts fresh. One script must pass every
-required world. Only joins have a uniform choice baseline (20\%). A
-no-call return always fails. Alongside greedy and thinking, we draw four samples
-without feedback at temperature 0.6 and top-\(p\) 0.95. Ordered
-pass@\(k\) credits any success among the first \(k\) draws and charges
-for all \(k\). An oracle knows which sample worked. For sensitivity we
-also average over every size-\(k\) subset \citep{codex}.
+A4 samples ten tasks each from ordinary lookups, edits, workflows
+and joins by identity (seed 50421), independent of outcomes or lengths.
+One script must pass every required world. Only joins have a uniform
+choice baseline (20\%). No-call returns fail. We take four independent
+draws without feedback at temperature 0.6 and top-\(p\) 0.95.
+Ordered pass@\(k\) credits any success among the first \(k\) samples,
+charges for all \(k\) and assumes an oracle can identify a correct script.
 
-% evidence: LIFTED-CAPS-V1:43-48,395-417,431-460
+% evidence: LIFTED-CAPS-V1:395-417,421-427 TRIAL-AUDIT:46-53
+\lead{Matched sampled comparisons.}
+With four nominal visits per aligned token, K4 pass@1 solved 11/40
+in 345\,s and K2 pass@2 solved 1/40 in 446\,s. With eight visits,
+K4 pass@2 solved 13/40 in 762\,s and K2 pass@4 solved 4/40 in
+936\,s. The sampling rule is fixed. The shallower policy gets twice
+as many draws (Figure~\ref{fig:compute}).
+
+% evidence: LIFTED-CAPS-V1:395-417 TRIAL-AUDIT:46-53
 \begin{figure}[!ht]
 \centering
 \includegraphics[width=\linewidth]{figures/compute.pdf}
-\panelcaption{Dory on 40 tasks. Pass@1 is the first sample. The band
-highlights the near match in observed wall time. All Dory responses
-finished. Batch timing includes prefill, padding and waiting for the
-last sequence, excluding loading, tokenization, I/O and grading.}
+\panelcaption{Nominal visits equal cycles per token times draws.
+All Dory responses finished. Batch wall time includes prefill, padding
+and waiting for the last sequence. It excludes loading, tokenization,
+I/O and verification. Repeated prompts and differing output lengths
+change total work even within pairs.}
 \label{fig:compute}
 \end{figure}
 
-% evidence: LIFTED-CAPS-V1:43-48,395-417,419-431,433-460
+% evidence: LIFTED-CAPS-V1:43-48,395-417,431-460 TRIAL-AUDIT:46-56
 \begin{table}[!ht]
 \centering\small
 \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrrrr@{}}
@@ -479,33 +491,31 @@ First & Second & Passes & \multicolumn{2}{c}{Items} & \multicolumn{2}{c}{Templat
 \cmidrule(lr){4-5}\cmidrule(l){6-7}
 & & of 40 & W/L & \(p\) & W/L & \(p\)\\
 \midrule
+K2 pass@2 & K4 pass@1 & \(1\to11\) & \paired{10/0}{0.00195} & \paired{2/0}{0.5}\\
+K2 pass@4 & K4 pass@2 & \(4\to13\) & \paired{11/2}{0.0225} & \paired{2/2}{1}\\
 K2 pass@2 & K4 greedy & \(1\to6\) & \paired{5/0}{0.0625} & \paired{2/0}{0.5}\\
 K4 thinking & K4 pass@4 & \(13\to18\) & \paired{8/3}{0.227} & \paired{1/1}{1}\\
 K4 greedy & K4 pass@4 & \(6\to18\) & \paired{13/1}{0.00183} & \paired{2/0}{0.5}\\
 K4 greedy & Qwen greedy & \(6\to9\) & \paired{6/3}{0.508} & \paired{1/1}{1}\\
-K4 thinking & Qwen thinking & \(13\to0\) & \paired{0/13}{0.000244} & \paired{0/2}{0.5}\\
 K4 pass@4 & Qwen pass@4 & \(18\to10\) & \paired{3/11}{0.0574} & \paired{1/1}{1}\\
 \bottomrule
 \end{tabular*}
-\panelcaption{A4. Wins favor the second policy. Six templates pool all
-store tasks, group joins and retain four workflow templates. Qwen capped
-on 0/40 greedy, 14/40 thinking and 3/160 sampled responses.}
+\panelcaption{A4. Wins favor the second policy. The first two rows are
+post hoc comparisons. Six templates group catalog tasks, joins and
+four workflows. Qwen capped on 0/40 greedy and 3/160 sampled responses.}
 \label{tab:policies}
 \end{table}
 
 % evidence: LIFTED-CAPS-V1:43-48,395-412,421-427,435-445
-K4 greedy solved 6/40 in 443.89\,s against 1/40 for K2 pass@2 in
-446.04\,s (Figure~\ref{fig:compute}). Both schedule four recurrent
-visits per aligned token. Repeated prefill and different lengths make
-this an approximate time match. K2's all-pairs estimate rises to 5\%.
-With a verifier, K4 pass@4 solved 18/40 in 1,529\,s against K4
-thinking's 13/40 in 3,420\,s. Repeating the prompt increased total tokens (112,488 vs.\
-91,971) while reducing generated tokens (26,192 vs.\ 70,117). Neither
-allocation comparison is conclusive (Table~\ref{tab:policies}).
+Neither sampled comparison is conclusive across templates
+(Table~\ref{tab:policies}). K4 greedy (444\,s) came within half a
+percent of K2 pass@2 (446\,s), but changes the decoding policy. K4
+pass@1 took 345\,s for 28,286 tokens against greedy's 28,153. Such
+single timings cannot establish equal cost.
 
 \newpage
 \section{Interpretation and limits}
-% evidence: DEPTH-PTC-AUDIT:6-12,54-58,76-81 LIFTED-CAPS-V1:36,279-285
+% evidence: DEPTH-PTC-AUDIT:6-12,54-58,76-81 LIFTED-CAPS-V1:36,279-285,298
 \lead{How much of the depth gain is syntax?}
 The earlier run used limits of 256, 384 and 512 tokens for store,
 knowledge and workflow scripts. Among the 163 attempts where both K2
@@ -516,51 +526,58 @@ returned normally, K4 led 16 to 12 (4/0, \(p=0.125\)). No workflow
 survived that restriction. Conditioning on model behavior selects
 different tasks, so the last comparison cannot estimate a pure reasoning
 effect. At the longer limit K2 and K4 kept their original overall scores
-even after all their one-shot caps disappeared.
+even after all their one-shot caps disappeared. The step from K3 to K4
+was less consistent, with 17 gains and 9 losses (\(p=0.169\)).
 
-% evidence: LIFTED-CAPS-V1:39,48,409-417,423-427,446,457,471-475,486-490,501-505,516-525
-\lead{Which draws would a user keep?}
-The individual K4 samples solved 11, 6, 9 and 5 tasks. A verifier
-could select a passing sample for 5/10 ordinary lookups, 6/10 edited
-subjects and 7/10 joins. None of the four draws solved a K4 workflow.
-Qwen's greedy successes (9/40) and its oracle successes (10/40) came
-entirely from joins. In thinking mode K4 led Qwen 13/40 to 0/40. The
-item test gives \(p=0.000244\), but the gains concentrate in two
-template groups (\(p=0.5\)). To realize the four-draw score, a user
-would need to identify the successful script before committing any
-irreversible action. Even for read-only tasks the timing excludes
-verification.
+% evidence: LIFTED-CAPS-V1:39,48,409-417,423-427,471-475,486-490,501-505,516-525
+\lead{Order and verification.}
+The K4 samples solved 11, 6, 9 and 5 tasks in order. Averaging over
+draws \citep{codex} gives pass@1 of 19.38\% for K4. Averaging over pairs gives
+pass@2 of 5\% for K2. The ordered comparison uses the strongest
+individual K4 draw. A verifier could select a K4 success for 5/10
+ordinary lookups, 6/10 edited subjects and 7/10 joins but no workflows.
+A practical selector must choose before any irreversible action.
 
-% evidence: LIFTED-CAPS-V1:50,395-399,507,522
+% evidence: LIFTED-CAPS-V1:43-48,409-412,445
+K4 pass@4 reached 18/40 in 1,529\,s with oracle selection. Greedy
+thinking reached 13/40 in 3,420\,s (8/3 in favor of sampling,
+\(p=0.227\)). Repeating the prompt raised total tokens from 91,971
+to 112,488 but reduced generated tokens from 70,117 to 26,192.
+
+% evidence: LIFTED-CAPS-V1:50,375,395-399,507,521-525
 \lead{Memory pressure.}
 The Qwen workflow thinking batch took 18,606\,s under active swapping
 on a 16\,GiB Mac. The join batch took 1,385\,s for the same 8,192
 decode steps under lower swap use. We retain both observations and
 exclude aggregate Qwen thinking time from steady-state throughput
-comparisons. These are batch measurements on a single machine.
+comparisons. Even the 26 Qwen responses with closed thinking spans
+failed verification. With thinking disabled, Qwen solved 9/10 joins
+greedily and 10/10 with pass@4. Whether more space or sampling
+would improve its thinking results remains open.
 
-% evidence: LIFTED-CAPS-V1:31,35-39,58-60,145,255
-\lead{Generality.}
-Repeated subjects, renamed operations and shared graph templates limit
-the number of independent comparisons. The external checkpoint tests
-whether a pattern recurs in another model. It cannot establish that
-looping caused a difference between checkpoints. Both models followed
-supplied evidence much more often than they retrieved it. Their
-relative performance on programs changed between lookup and graph
-tasks. Even within Dory, the one-shot totals hide losses as well as gains
-between adjacent depths.
+% evidence: LIFTED-CAPS-V1:27-31,62-73 PTC-BASELINE:124-130 LOGIC-V2:72-76
+\lead{Missing controls.}
+The converse experiment would run four physical visits with
+K2-like conditioning, holding the budget input at \(2/4\).
+Another two-visit schedule could use \((2,4)\) followed by \((4,4)\),
+avoiding Tail's jump from the first cycle. Both are proposals.
+Varying the one-shot examples, including showing an owner join
+instead of a reachability query, would test dependence on the
+demonstration. A comparison between checkpoints cannot isolate looping.
 
-% evidence: LIFTED-CAPS-V1:27-31,37-38,48,354-359
+% evidence: LIFTED-CAPS-V1:27-31,37-39,48,135-143,354-359 TRIAL-AUDIT:42-56
 \section{Conclusion}
-An early exit that cannot finish a script is a poor control for depth.
-Restoring termination without recovering the extra K4 successes gives
-stronger evidence for a contribution from additional recurrent processing.
-For symbolic offloading the most informative control was a longer written
-answer. A comparison at one short deadline would have favored a solver
-on precisely the joins where Qwen had yet to finish a single written
-response. Reporting termination, verified execution and selection costs
-separately makes these distinctions testable. Appendix~\ref{app:audit}
-identifies the underlying measurements and scoring records.
+Dory's largest gains from K2 to K4 were in executable programs.
+On joins, the traces locate most corrections in the argument passed
+to the owner rule. Written answers on the same graphs changed little.
+Matching K4's endpoints in two visits recovered none of its gains over K2.
+Which combination of processing and conditioning matters remains open.
+
+Qwen's written answers overtook its programs as more joins finished.
+The same lesson applies to its unfinished thinking responses. A model
+comparison under a common deadline measures the full procedure,
+including how often it reaches a final answer. Appendix~\ref{app:audit}
+identifies the underlying records and the exploratory analyses.
 
 \clearpage
 \begingroup
@@ -573,14 +590,14 @@ identifies the underlying measurements and scoring records.
 \appendix
 \section{Provenance and replay}
 \label{app:audit}
-% evidence: LIFTED-CAPS-V1:75-97,548-570 EXTERNAL-QWEN35-4B:42-56
-The \reportlink{LIFTED-CAPS-V1}{primary report} records 4,292 distinct
-decisions or generations in 361 batches across 17 jobs. The
-\reportlink{EXTERNAL-QWEN35-4B}{matched checkpoint protocol},
-\reportlink{DEPTH-PTC-AUDIT}{earlier execution audit} and
-\reportlink{LOGIC-V2}{graph construction} document the original controls.
-The inference environment used MLX 0.32.5, MLX-LM 0.32.2 and tokenizers
-0.23.3. Model revisions and SHA-256 identifiers follow.
+% evidence: LIFTED-CAPS-V1:75-97,548-570 EXTERNAL-QWEN35-4B:42-56 PTC-BASELINE:3-8
+\small
+The \reportlink{LIFTED-CAPS-V1}{primary report} lists per-job hashes
+for 4,292 decisions or generations across 17 jobs. Two independent
+CPU grading passes produced byte-identical trial files for every job.
+The \reportlink{PTC-BASELINE}{earlier run} had already established
+12 K2 and 36 K4 one-shot successes on these tasks. The pre-inference
+seal locks the inputs by hash. It does not establish preregistration.
 
 \begin{center}
 \small
@@ -595,40 +612,29 @@ Pre-inference seal & \digest{f5a8061a45e558d4918ab3261eab1cebcee7d0b811d176a3908
 \end{tabular*}
 \end{center}
 
-% evidence: LIFTED-CAPS-V1:97,548-570
-Two independent CPU grading processes replayed each sealed journal.
-Canonical trial files matched byte for byte. For each job we give the
-batch completion manifest digest followed by the shared trial digest.
-This checks scoring on archived generations. Raw journals are local,
-and the hashes alone cannot reproduce inference.
+% evidence: LIFTED-CAPS-V1:62-83,529 TRIAL-AUDIT:1-7
+The \reportlink{EXTERNAL-QWEN35-4B}{matched protocol},
+\reportlink{DEPTH-PTC-AUDIT}{depth audit},
+\reportlink{LOGIC-V2}{graph controls},
+\reportlink{STORE-CONTROL}{supplied records},
+\reportlink{STORE}{catalog checks} and \reportlink{PTC}{fixture checks}
+describe the tasks and grading. A synthetic FP32 check of the two
+shortcuts and native K2 against PyTorch found maximum absolute logit
+error below \(\sci{7.16}{-7}\) in prefill and a cached step. Our
+repetition check flags tails where at least half the 125 overlapping
+four-token sequences in the last 128 tokens repeat. The post hoc
+CPU audit checked the replay receipts and inspected archived
+traces for literal returns, query errors and evidence. It also paired
+sample allocations and thinking outcomes outside joins.
 
-\begin{center}
-\small
-\renewcommand{\arraystretch}{0.88}
-\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llll@{}}
-\toprule
-Task & Schedule & Artifact & SHA-256\\
-\midrule
-\replay{A2}{K1}{9c2721e6a738f0b01df7e46c40261bf5093f131619ac2032bada32529db71bef}{4883d243cba1f09f3b35bab93ee29467e0040f5134302d6292f6dec0819629f2}
-\replay{A2}{K2}{602c3019dced627922ffb99b421c55f25f733d61337fc0d5731d29e7e63d9d79}{e79e856d5d516ad21cad35a69c097f17b0806e3abafc0d0d5fc38c9002c4b9e8}
-\replay{A2}{K3}{793387f8ed83e635cc79261beb0a8dd396b04b6ebee481d4efae80ca1e9e1c0a}{f6d248ca72bea82d7b58844e53dadd8ceca35630226199def4345311d5f39223}
-\replay{A2}{K4}{826ce128c1d55134a6c0fce81b304b988fd7d5f32fdd39ed5de719296e6a428a}{3451d32e63cc754975fa0b61ce41d5499f73a76874ca4b6251318b89113d7402}
-\replay{A2}{Qwen}{7e57880bb29efcf67a31f102f05aac51a42604517ca1a9c74c4cca7c3fc34cde}{7bad19492cff843cbf6d0d3aa9e8b07aa6fc529e159494d3e4a8d27709079461}
-\replay{A2}{K4@2}{ee1e5fea7561841f474b365102f68f17d0fce7b34cb81d4382a6d6c16ba3f339}{4fdda96a49529b6dd3484f12ff56d4c5ed379a71056c4829b98510553be6fdc8}
-\replay{A2}{K2-as-K4-tail}{e4c03a8cbd34bd3587e9735585e1246ed8cffdb86c0d369a8135e8512201ca1a}{fe7c039a4ef6ab587d01ec81d00d38d7035bb93cdcc4a60998d2ae46b01bbc74}
-\midrule
-\replay{A1}{K1}{70e03fb9ea1262ea075404cd6b095c330fa275df0519dd6362fc7299a2debba3}{eae9ca44e9b05cf622b9d08ec6ff9894e0636c2621672eac56affb9e88597f26}
-\replay{A1}{K2}{912c79628d8b9015335058ca4c2a3b67f16968ef510f1744e76afeb19d3b1456}{c4c948acb37a59e32521110b341317f1057993658417d6f4650ea6bca39f5c30}
-\replay{A1}{K3}{9cf991401e36b348dfecb81d3bb585357ab4469587d85b00b52fd99305498158}{dbe5136b7b5e5612527d0c7c6f456403c1fac1eb56cefe429be7d6fefef7355b}
-\replay{A1}{K4}{8dc4ad4dc8685f5cddd3aab0afd31c148429c15d278a08d7b57262a89f4c6a4a}{2c9e360dd9d03b8816eaf2ed255169416fbb75a27e90d71825baebc6a4b9225e}
-\replay{A1}{Qwen}{0ebf678c175fef95bc992f138ccd84afd06b41379f878726c50e430c5aeb1c66}{a816c9415892a069541cecb2d9bcce66ec682fe92eff89481a65b1c5d05220a7}
-\replay{A1}{K4@2}{85b564e5582e40caadb2776a1ae9a84bce29d1eb80e499761c6acb41d09cacce}{b4ba3f127fa2846af7f92e370994ff985af13c1bd6f039e2fe2a1ef3957e16d1}
-\replay{A1}{K2-as-K4-tail}{913e063bcee06728b3f701237b5b9ce95bd4227b5bfd5feaa092250fbbddc190}{50048fca6bbc8c194162f432c4dd4606adfcb15741e12e563a20b5ffd0a8ed17}
-\midrule
-\replay{A4}{K2}{21a582c98a3b0f64af1378e1b738c4b0828a01c5bfc97f74c39e860d71689d19}{51bdb6ba9bc770f0c478a0d1b720f1f23bf3ff222243327898215761afd01e2a}
-\replay{A4}{K4}{f5596dd58363f8e8d55b4f03b050ab3acdafda7d565f4db788eae3c8ea6cebed}{8764b8e5f2a57031852505e6ba9b527b344fa9e809205dbda4e7f3a377293f72}
-\replay{A4}{Qwen}{a9612af4061e2794027b0af1402f156c783a278d5cbe98d75968e32b3f18e930}{be7798673669af110a8605530fb2c1c6ddb0214c62f386adcf4ac947d792883e}
-\bottomrule
-\end{tabular*}
-\end{center}
+% evidence: PTC:42-45,54-58 PTC-BASELINE:111-130
+\section{A complete one-shot prompt}
+\label{app:prompt}
+The first K4 knowledge prompt uses the development entity-ID template
+and seed 420. The fictional context, distractors and native delimiters
+are included. Lines wrap for display.
+
+\lstinputlisting[basicstyle=\ttfamily\scriptsize,columns=fullflexible,
+keepspaces=true,breaklines=true,breakatwhitespace=false,breakindent=0pt,
+showstringspaces=false,frame=tb,rulecolor=\color{teal}]{prompt.txt}
 \end{document}

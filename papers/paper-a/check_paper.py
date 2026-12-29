@@ -4,14 +4,28 @@ import argparse
 import math
 import re
 import subprocess
+import sys
 from decimal import Decimal
 from functools import cache
+from hashlib import sha256
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 REV = "9b09ec1d26d7fba23d45faa8a3d8d3ecfc1dd952"
 PRIMARY = "LIFTED-CAPS-V1"
-REPORTS = {PRIMARY, "DEPTH-PTC-AUDIT", "EXTERNAL-QWEN35-4B", "LOGIC-V2"}
+REPORTS = {
+    PRIMARY,
+    "DEPTH-PTC-AUDIT",
+    "EXTERNAL-QWEN35-4B",
+    "LOGIC-V2",
+    "PTC",
+    "PTC-BASELINE",
+    "STORE",
+    "STORE-CONTROL",
+}
+SOURCES = REPORTS | {"TRIAL-AUDIT", "QWEN-CARD"}
+PROMPT_SHA = "97f0c9ebcb92a58a8b87ec2176815db1deaf3c57f54f5be485618234ec258d97"
+AUDIT_SHA = "d81f5f99791622cba5649fa21c565de0ad269572c383aa01dd0c8f3ee0f9a6fb"
 
 
 def uncomment(source):
@@ -93,6 +107,12 @@ def structure(source):
         set(re.findall(r"\\reportlink\{([\w-]+)\}", text)) == REPORTS,
         "Check the source ledger",
     )
+    require(
+        r"\lstinputlisting" in text
+        and "]{prompt.txt}" in text
+        and sha256((ROOT / "prompt.txt").read_bytes()).hexdigest() == PROMPT_SHA,
+        "Check the exact one-shot prompt",
+    )
     figures = re.findall(r"\\includegraphics(?:\[[^]]*\])?\{([^}]+)\}", text)
     require(
         sorted(figures)
@@ -117,6 +137,17 @@ def structure(source):
 
 @cache
 def report(name):
+    if name == "TRIAL-AUDIT":
+        raw = (ROOT / "trial-audit.md").read_bytes()
+        require(
+            sha256(raw).hexdigest() == AUDIT_SHA, "Check the archived trial summary"
+        )
+        return raw.decode().splitlines()
+    if name == "QWEN-CARD":
+        notes = (ROOT / "README.md").read_text(encoding="utf-8")
+        return (
+            notes.split("## Model card guidance\n\n")[1].split("\n\n")[0].splitlines()
+        )
     require(name in REPORTS, f"Unexpected report {name}")
     return subprocess.check_output(
         ["git", "show", f"{REV}:reports/{name}.md"], cwd=ROOT, encoding="utf-8"
@@ -142,7 +173,6 @@ LITERAL = re.compile(rf"(?<![\w.])({NUMBER})(?!\w|\.\d)")
 INTERVAL = re.compile(rf"\[({NUMBER}),\s*({NUMBER})\]")
 PAIR = re.compile(rf"\\paired\{{(\d+)/(\d+)\}}\{{({NUMBER})\}}")
 HASH = r"[a-f0-9]{64}"
-REPLAY = re.compile(r"\\replay\{([^}]+)\}\{([^}]+)\}\{([^}]+)\}\{([^}]+)\}")
 
 
 def report_text(text):
@@ -164,7 +194,8 @@ def measurements(text):
     text = re.sub(
         r"\\(?:label|ref|cite[pt]?|reportlink|revision|digest)\{[^}]+\}", "", text
     )
-    text = REPLAY.sub("", text)
+    text = re.sub(r"\\lstinputlisting\[[^]]*\]\{prompt.txt\}", "", text)
+    text = re.sub(r"\\href\{[^}]*\}", "", text)
     text = re.sub(r"\\(?:begin\{tabular\*?\}|cmidrule|includegraphics).*", "", text)
     text = re.sub(
         r"\\multicolumn\{\d+\}|\\renewcommand\{\\arraystretch\}\{[^}]+\}", "", text
@@ -196,20 +227,42 @@ def paired_tests(block, records):
             any(rounds_to(value(x), p) for x in matches),
             f"Missing W/L and p: {wins}/{losses}, {p}",
         )
-        w, l = int(wins), int(losses)
-        n = w + l
-        tail = sum(math.comb(n, k) for k in range(min(w, l) + 1))
+        wins, losses = int(wins), int(losses)
+        n = wins + losses
+        tail = sum(math.comb(n, k) for k in range(min(wins, losses) + 1))
         exact = min(Decimal(1), Decimal(2 * tail) / (2**n))
         require(rounds_to(exact, p), f"Incorrect exact p: {wins}/{losses}, {p}")
+    # Check the A4 policy order as well as the marginal totals. Several
+    # comparisons share a score or test statistic in the same excerpt.
     for line in block.splitlines():
         scores = re.search(r"(\d+) → (\d+)", line)
         if scores:
-            result = PAIR.search(line)
+            first, second, *_ = (cell.strip() for cell in line.split("&"))
+            paired = PAIR.findall(line)
+            candidates = []
+            for row in records.splitlines():
+                cells = [s.strip() for s in row.strip("|").split("|")]
+                if cells[:2] == [first, second]:
+                    # The archive audit additionally displays the task count.
+                    candidates.append(cells[-3:])
             require(
-                result
-                and int(scores[2]) - int(scores[1]) == int(result[1]) - int(result[2]),
-                f"Pass totals disagree with W/L: {line}",
+                len(candidates) == 1 and len(paired) == 2,
+                f"Check policy pair: {line}",
             )
+            totals, *columns = candidates[0]
+            require(
+                totals == scores[0]
+                and int(scores[2]) - int(scores[1])
+                == int(paired[0][0]) - int(paired[0][1]),
+                f"Check pass totals: {line}",
+            )
+            for (wins, losses, p), column in zip(paired, columns, strict=True):
+                discordances, reported = column.split(", ")
+                require(
+                    discordances == f"{wins}/{losses}"
+                    and rounds_to(value(reported), p),
+                    f"Check policy test against {column}: {line}",
+                )
     return len(tests)
 
 
@@ -262,20 +315,19 @@ def score_tables(source):
         ]
     require(table("graphs") == expected, "Check graph scores or caps")
 
+    schedules = rows(66, 71)
+    require(
+        table("schedule")
+        == {
+            name: [v.replace("—", "---") for v in visits]
+            for name, visits in schedules.items()
+        },
+        "Check cycle, budget and exit conditions",
+    )
+
 
 def identities(source):
-    """Bind each digest to its job and column, including both replay artifacts."""
-    jobs = []
-    for line in report(PRIMARY):
-        if re.match(r"^\| A[124] \| .*" + HASH, line):
-            panel, model, _, _, journal, trials = (
-                s.strip(" `") for s in line.strip("|").split("|")
-            )
-            jobs.append((panel, model, journal, trials))
-    require(
-        len(jobs) == 17 and jobs == REPLAY.findall(source),
-        "Check replay rows and digests",
-    )
+    """Bind model revisions, tokenizer identifiers and seal to the pinned ledger."""
     hashes = re.findall(r"\\digest\{([^}]+)\}", source)
     revisions = re.findall(r"\\revision\{([^}]+)\}", source)
     require(len(hashes) == 3 and len(revisions) == 2, "Missing provenance entries")
@@ -296,7 +348,7 @@ def identities(source):
             and any(label in row and pin in row for row in report(PRIMARY)),
             f"Check {label} pin",
         )
-    return len(hashes) + 2 * len(jobs)
+    return len(hashes)
 
 
 def evidence(source):
@@ -318,11 +370,6 @@ def evidence(source):
         records = report_text("\n".join(excerpt(spec) for spec in specs.split()))
         for pin in re.findall(r"\\(?:digest|revision)\{([^}]+)\}", uncomment(raw)):
             require(pin in records, f"Check {pin} against {specs}")
-        for _, _, journal, trials in REPLAY.findall(uncomment(raw)):
-            require(
-                journal in records and trials in records,
-                f"Check replay against {specs}",
-            )
         block = measurements(raw)
         for pair in INTERVAL.findall(block):
             require(
@@ -357,7 +404,7 @@ def evidence(source):
                     f"Check {s!r} against {specs}",
                 )
             checked += 1
-    require(used == REPORTS, f"Missing sources {REPORTS - used}")
+    require(used == SOURCES, f"Missing sources {SOURCES - used}")
     score_tables(uncomment(body))
     hashes = identities(uncomment(body))
     print(
@@ -410,6 +457,8 @@ def check_build():
                 "Auditing Programmatic Tool Calls",
                 "References",
                 "Provenance and replay",
+                "A complete one-shot prompt",
+                "Finch 17741",
                 "K2-as-K4-tail",
             )
         ),
@@ -419,7 +468,7 @@ def check_build():
         all(
             pin in rendered for pin in re.findall(HASH, (ROOT / "main.tex").read_text())
         ),
-        "Missing replay or provenance digest in the PDF",
+        "Missing provenance digest in the PDF",
     )
     print(f"Checked {pages[1]} PDF pages and clean TeX/BibTeX logs")
 
@@ -432,6 +481,11 @@ if __name__ == "__main__":
     parser.add_argument(
         "--build", action="store_true", help="also check PDF and retained logs"
     )
+    parser.add_argument(
+        "--archive",
+        type=Path,
+        help="recompute the aggregate audit from local lifted-cap journals",
+    )
     args = parser.parse_args()
     tex = (ROOT / "main.tex").read_text(encoding="utf-8")
     structure(tex)
@@ -439,3 +493,12 @@ if __name__ == "__main__":
         evidence(tex)
     if args.build:
         check_build()
+    if args.archive:
+        result = subprocess.check_output(
+            [sys.executable, "-B", str(ROOT / "audit_trials.py"), str(args.archive)]
+        )
+        require(
+            result == (ROOT / "trial-audit.md").read_bytes(),
+            "Archived measurements differ from trial-audit.md",
+        )
+        print("Both replay receipts for all 17 jobs and the aggregate CPU audit match")

@@ -1,4 +1,4 @@
-# Auditing Programmatic Tool Calls and Looped Depth in Small Language Models
+# Auditing Programmatic Tool Calls and Looped Depth in Two 4B Hybrid Models
 
 [Manuscript](main.tex) · [Shared bibliography](../refs.bib) · [Vector figures](figures/)
 
@@ -30,22 +30,23 @@ git diff --exit-code -- papers/paper-a/figures
 
 | Figure | What is plotted |
 |---|---|
-| [Depth and exit conditioning](figures/depth.pdf) | Verified one-shot attempts and graph programs. Lines connect only native Dory schedules. Tail denotes `K2-as-K4-tail`. |
+| [Depth and exit conditioning](figures/depth.pdf) | Verified one-shot attempts and graph programs. The dashed series shows written graph answers at native Dory depths. Tail denotes `K2-as-K4-tail`. |
 | [Virtual budgets](figures/budgets.pdf) | Successes and capped generations at each cutoff of the same decode. The first two panels compare writing with programs. The third measures native thinking. |
-| [Compute allocation](figures/compute.pdf) | Batch wall seconds on a log scale versus tasks solved. Multi-sample results require oracle selection. Only Dory appears because the Qwen workflow thinking batch ran under swap pressure. |
+| [Compute allocation](figures/compute.pdf) | Sampled programs at four and eight nominal recurrent visits per aligned token. Counts and measured wall seconds use separate linear scales. Multi-sample results require oracle selection. |
 
 ## Evidence and checks
 
-Both scripts read the pinned [report tree](https://github.com/macshonle/dory-loop-lab/tree/9b09ec1d26d7fba23d45faa8a3d8d3ecfc1dd952/reports) through `git show`. Figure regeneration and `--sources` require that commit in the clone. The checker with no flags works from a source snapshot.
+The scripts use the pinned [report tree](https://github.com/macshonle/dory-loop-lab/tree/9b09ec1d26d7fba23d45faa8a3d8d3ecfc1dd952/reports) through `git show`. Figure regeneration and `--sources` require that commit in the clone. The checker with no flags works from a source snapshot.
 
 - [Lifted caps](../../reports/LIFTED-CAPS-V1.md) supplies the primary measurements, schedule definitions, paired comparisons, budget curves, timings and dual replay digests. All plotted scores come from its tables.
+- [Earlier one-shot results](../../reports/PTC-BASELINE.md), [supplied-record controls](../../reports/STORE-CONTROL.md), [catalog references](../../reports/STORE.md) and [fixture references](../../reports/PTC.md) document retrieval stages, baselines, split definitions and coverage.
 - [Depth audit](../../reports/DEPTH-PTC-AUDIT.md) describes the earlier paired execution subsets and selection of the decoding tasks.
 - [Matched checkpoint protocol](../../reports/EXTERNAL-QWEN35-4B.md) documents the prompt controls, external model and earlier limits.
 - [Graph construction](../../reports/LOGIC-V2.md) gives the owner-set construction, independent controls and scoring rules.
 
 Each `% evidence:` line names the report excerpts for the block up to the next annotation. Ranges are one-based and inclusive. For example, `LIFTED-CAPS-V1:27-31,303` selects lines 27 through 31 and line 303.
 
-The default check validates TeX structure, references, cited keys and vector files. `--sources` checks numerical literals, signed interval pairs if present, model revisions and SHA-256 identifiers. It checks the supplied, one-shot and graph score tables by row and column, recomputes the exact two-sided tests in `\paired` cells and checks every journal and trial digest by job. Probabilities and elapsed seconds may be rounded to the displayed precision. Reviewers should still check the meaning of each comparison. The reports contain aggregate results. Checking the ledger does not rerun the independent CPU grading passes.
+The default check validates TeX structure, references, cited keys, the exact prompt and vector files. `--sources` checks numerical literals, signed interval pairs if present, model revisions and SHA-256 identifiers. It checks the supplied, one-shot, graph and schedule tables by row and column, matches each A4 comparison to its ordered policy pair and recomputes the exact two-sided tests in `\paired` cells. The optional archive check verifies journal and trial digests by job. Probabilities and elapsed seconds may be rounded to the displayed precision. Reviewers should still check the meaning of each comparison. The reports contain aggregate results. Checking the ledger does not rerun the independent CPU grading passes.
 
 `--build` checks the final TeX and BibTeX logs and reads the PDF to verify its page count, text and identifiers. For a visual check, run the following from the root.
 
@@ -53,6 +54,39 @@ The default check validates TeX structure, references, cited keys and vector fil
 mkdir -p papers/paper-a/build
 pdftoppm -png -scale-to 1200 papers/paper-a/main.pdf papers/paper-a/build/page
 ```
+
+## Read-only CPU audit
+
+[Aggregate diagnostics](trial-audit.md) supply the `TRIAL-AUDIT` evidence blocks. The checker can verify the manuscript in a public clone without any private trial files. If the archived run is available, run this additional check from the root of the Paper A worktree.
+
+```sh
+python3 -B papers/paper-a/check_paper.py --sources --build --archive ../dory-loop-lab/runs/lifted-caps-v1
+```
+
+This executes [audit_trials.py](audit_trials.py) in a separate CPU process and compares its aggregate output byte for byte to the tracked summary. It verifies both replay receipts, journal and trial hashes for every job and batch hashes for A1. It reads existing grades, counts literal returns and held-out passes, inspects graph calls in both orders and pairs the sampled allocations by task ID. No scores or generations are written to the archive. The new contrasts are exploratory. Raw programs and item-level results stay local.
+
+## Model card guidance
+
+The [pinned Qwen card](https://huggingface.co/Qwen/Qwen3.5-4B/blob/851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a/README.md) recommends sampling with presence penalties of 1.5 for general thinking and 0.0 for precise coding.
+It suggests 32,768 output tokens for most queries and a longer limit for complex benchmarks.
+
+`QWEN-CARD` refers to these two lines from the card's Best Practices section, summarized for offline checking. They describe vendor guidance outside the evaluated policies.
+
+## Representative prompt
+
+[The prompt](prompt.txt) reproduces the first K4 development knowledge request, including the native Dory framing and distractors. Only the PDF wraps long lines. The prompt digest covers its literal synthetic IDs and examples. This command compares it with the public renderer at the report revision from the repository root.
+
+```sh
+python3 -B - <<'PYTHON'
+from pathlib import Path
+from looplab.ptc import lookups, protocol
+task = lookups.generate(420, "train", "entity_id", False)
+prompt = protocol.render(task.tools, task.prompt, protocol.EXAMPLES["knowledge"], task.distractors)
+assert prompt.encode() == Path("papers/paper-a/prompt.txt").read_bytes()
+PYTHON
+```
+
+## Shared bibliography
 
 After shared bibliography edits, run `python3 -B papers/draft-01/check_paper.py --sources`. To check the archived build without writing into its directory, use a temporary copy under Paper A. The source check also needs the older Git objects listed in the [archived instructions](../draft-01/README.md).
 
