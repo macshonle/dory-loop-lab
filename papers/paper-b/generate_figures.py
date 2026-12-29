@@ -4,11 +4,13 @@
 # ///
 """Plot only the Git-pinned report tables. Run with uv run --python 3.11."""
 
+import argparse
 import re
 import subprocess
 from functools import cache
 from itertools import pairwise
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import reportlab
 from reportlab.lib.colors import HexColor
@@ -61,9 +63,9 @@ def table(name, header, keys=1):
 
 
 class Figure(Canvas):
-    def __init__(self, name, height, title, *reports):
+    def __init__(self, output, name, height, title, *reports):
         super().__init__(
-            str(ROOT / "figures" / f"{name}.pdf"),
+            str(output / f"{name}.pdf"),
             pagesize=(WIDTH, height),
             initialFontName="Vera",
             invariant=1,
@@ -127,12 +129,14 @@ class Figure(Canvas):
             self.label(x(tick), label_y, tick, 8, MUTED)
 
 
-def prefill():
+def prefill(output):
     rows = table("05", "Model | Params | 1–4 | 5–64")
     (ratio,) = re.findall(
         r"([\d.]+×) the uncached S0 prefill time", "\n".join(report("05"))
     )
-    c = Figure("prefill", 178, "Dory K4 starting-state controls by cost and loss", "05")
+    c = Figure(
+        output, "prefill", 178, "Dory K4 starting-state controls by cost and loss", "05"
+    )
     c.title(2, 169, "Dory K4   Starting-state controls")
     c.label(
         466,
@@ -189,10 +193,15 @@ def prefill():
     c.save()
 
 
-def context():
+def context(output):
     bands = ("5–64", "65–128", "129–256", "257–512")
     c = Figure(
-        "context", 202, "Long training at 512 tokens, by target position", "05", "06"
+        output,
+        "context",
+        202,
+        "Long training at 512 tokens, by target position",
+        "05",
+        "06",
     )
     c.title(2, 193, "NLL relative to D (millinats per token)")
     for x, model, color in ((294, "S0", TEAL), (345, "Joint", BLUE), (405, "D", MUTED)):
@@ -201,8 +210,8 @@ def context():
             c.marker(x, 193, color)
         c.label(x + 11, 193, model, 8.5, color, "left", True)
     for left, name, title in [
-        (0, "05", "Dory K4   ·   BOS"),
-        (239, "06", "Qwen   ·   EOT"),
+        (0, "05", "Dory K4   ·   Native BOS, common rate"),
+        (239, "06", "Qwen   ·   Deprecated EOT, common rate"),
     ]:
         rows = table(
             name, ("Model" if name == "05" else "Endpoint") + " | " + " | ".join(bands)
@@ -268,7 +277,7 @@ def context():
     c.save()
 
 
-def rates():
+def rates(output):
     text = table("07", "Model | B5.1 | B5.4a")
     ptc = table("07", "Endpoint | PTC /172 | Graphs /80")
     initial_grid = table("06", "Arm | 3e−5 | 1e−4")
@@ -276,7 +285,12 @@ def rates():
     old_rate = initial_grid["Joint"]["Choice"].replace("-", "−")
     new_s, new_d = (peaks[key].replace("-", "−") for key in ("S0 LR", "D LR"))
     c = Figure(
-        "rates", 186, "Qwen rate changes and retention, scored without EOT", "06", "07"
+        output,
+        "rates",
+        186,
+        "Qwen rate changes and retention, scored without EOT",
+        "06",
+        "07",
     )
     c.title(2, 177, "Qwen   Evaluation without EOT")
     for x, color, label in [(269, ORANGE, "B5.1 / B5.3"), (366, BLUE, "B5.4a / B5.4b")]:
@@ -331,11 +345,19 @@ def rates():
     c.save()
 
 
-def transfer():
+def transfer(output):
     dory_ptc = table("04", "Model | Zero K2 | Zero K4")
     dory_graph = table("05", "K4 | 8 | CoT | Normal | Reverse | Both /80")
+    common_ptc = table("06", "Model | Masked NLL | Knowledge /56")
+    common_graph = table("06", "Model | Normal | Reversed | Both /80")
     qwen_ptc = table("07", "Endpoint | Masked NLL")
     qwen_graph = table("07", "Endpoint | Reach /40")
+    for key in ("Frozen", "D-421"):
+        if (
+            common_ptc[key]["All /172"] != qwen_ptc[key]["All /172"]
+            or common_graph[key]["Both /80"] != qwen_graph[key]["Both /80"]
+        ):
+            raise ValueError(f"Inconsistent shared Qwen control {key}")
     targeted = table("07-SPACING", "Measure | Joint 421 official")
     uniform = table("07-SPACING-UNIFORM", "Series | Arm | Seed", keys=3)
     raw, fixed = uniform["B5.4", "Joint 3e-6", "421"]["Total /172"].split(" → ")
@@ -346,24 +368,27 @@ def transfer():
     ):
         raise ValueError("Spacing replays disagree")
     c = Figure(
+        output,
         "transfer",
-        216,
-        "Original PTC and strict graph scores with spacing diagnostic",
+        228,
+        "PTC and strict graph scores with common and decoupled learning rates",
         "04",
         "05",
+        "06",
         "07",
         "07-SPACING",
         "07-SPACING-UNIFORM",
     )
-    c.title(2, 207, "Verified programs")
-    c.box(157, 204, 12, 6, BLUE)
-    c.label(175, 207, "Original", 8.3, BLUE, "left", True)
-    c.rule(256, 207, 274, 207, ORANGE, 1, (2, 2))
-    c.marker(274, 207, ORANGE, True)
-    c.label(283, 207, "One-space diagnostic", 8.3, ORANGE, "left", True)
-    c.label(2, 187, "Checkpoint", 8.5, MUTED, "left", True)
-    c.label(134, 187, "Zero-shot PTC of 172", 8.5, MUTED, "left", True)
-    c.label(316, 187, "LOGIC-V2 of 80", 8.5, MUTED, "left", True)
+    c.title(2, 219, "Verified programs")
+    c.box(157, 216, 12, 6, BLUE)
+    c.label(175, 219, "Original", 8.3, BLUE, "left", True)
+    c.rule(256, 219, 274, 219, ORANGE, 1, (2, 2))
+    c.marker(274, 219, ORANGE, True)
+    c.label(283, 219, "One-space diagnostic", 8.3, ORANGE, "left", True)
+    c.label(2, 202, "Model", 8.5, MUTED, "left", True)
+    c.label(69, 202, "Fit", 8.5, MUTED, "left", True)
+    c.label(134, 202, "Zero-shot PTC of 172", 8.5, MUTED, "left", True)
+    c.label(316, 202, "LOGIC-V2 of 80", 8.5, MUTED, "left", True)
 
     def ptc(value):
         return 134 + 0.92 * value
@@ -371,51 +396,63 @@ def transfer():
     def graph(value):
         return 316 + 1.64 * value
 
-    c.xgrid(ptc, (0, 43, 86, 129, 172), 19, 177, 7)
-    c.xgrid(graph, (0, 20, 40, 60, 80), 19, 177, 7)
-    for y in (19, 105, 177):
+    c.xgrid(ptc, (0, 43, 86, 129, 172), 18, 193, 7)
+    c.xgrid(graph, (0, 20, 40, 60, 80), 18, 193, 7)
+    for y in (18, 68, 131, 193):
         c.rule(1, y, 467, y)
-    for start, title, rows in [
+    # Frozen and D are the same controls in both Qwen series.
+    common = [
+        ("Frozen", "Frozen", "Frozen"),
+        ("S0", "S0 64k", "S0-421"),
+        ("D", "D 64k", "D-421"),
+        ("Joint 421", "Joint 64k", "Joint-421"),
+        ("Joint 422", "Joint 64k/422", "Joint-422"),
+    ]
+    groups = [
         (
-            169,
+            186,
             "Dory K4",
+            "Common LR",
             [
-                ("Frozen", "Frozen", "Frozen"),
-                ("S0", "S0 64k", "S0-421"),
-                ("D", "D 64k", "D-421"),
-                ("Joint 421", "Joint 64k", "Joint-421"),
-                ("Joint 422", "Joint 64k/422", "Joint-422"),
+                (label, dory_ptc[pkey]["Zero K4"], dory_graph[key]["Both /80"])
+                for label, pkey, key in common
             ],
         ),
         (
-            97,
+            123.5,
             "Qwen",
+            "Common LR",
             [
-                (label, key, key)
+                (label, common_ptc[key]["All /172"], common_graph[key]["Both /80"])
+                for label, _, key in common
+            ],
+        ),
+        (
+            61,
+            "Qwen",
+            "Decoupled",
+            [
+                (label, qwen_ptc[key]["All /172"], qwen_graph[key]["Both /80"])
                 for label, key in [
-                    ("Frozen", "Frozen"),
                     ("S0   1e−5", "S0-421-1e-5"),
                     ("S0   3e−6", "S0-421-3e-6"),
-                    ("D", "D-421"),
                     ("Joint 421", "Joint-421-3e-6"),
                     ("Joint 422", "Joint-422-3e-6"),
                 ]
             ],
         ),
-    ]:
-        c.label(2, start, title, 8.3, INK, "left", True)
-        for j, (label, pkey, gkey) in enumerate(rows):
-            y = start - j * 14
-            c.label(63, y, label, 8.3, INK, "left")
-            if title == "Qwen":
-                p, g = qwen_ptc[pkey]["All /172"], qwen_graph[gkey]["Both /80"]
-            else:
-                p, g = dory_ptc[pkey]["Zero K4"], dory_graph[gkey]["Both /80"]
+    ]
+    for start, model, recipe, rows in groups:
+        c.label(2, start, model, 8.5, INK, "left", True)
+        c.label(2, start - 12, recipe, 8.2, MUTED, "left")
+        for j, (label, p, g) in enumerate(rows):
+            y = start - j * 12
+            c.label(69, y, label, 8.3, INK, "left")
             for score, axis in [(p, ptc), (g, graph)]:
                 end = axis(int(score))
-                c.box(axis(0), y - 3.2, end - axis(0), 6.4, BLUE)
+                c.box(axis(0), y - 3, end - axis(0), 6, BLUE)
                 c.label(end + 4, y, score, 8.2, BLUE, "left", True, WHITE)
-            if pkey == "Joint-421-3e-6":
+            if recipe == "Decoupled" and label == "Joint 421":
                 end = ptc(int(fixed))
                 c.rule(ptc(int(raw)) + 18, y, end, y, ORANGE, 1.1, (2, 2))
                 c.marker(end, y, ORANGE, True)
@@ -423,12 +460,33 @@ def transfer():
     c.save()
 
 
-if __name__ == "__main__":
-    (ROOT / "figures").mkdir(exist_ok=True)
+def generate(output):
     for font in ("Vera", "VeraBd"):
         path = Path(reportlab.__file__).parent / "fonts" / (font + ".ttf")
         pdfmetrics.registerFont(TTFont(font, str(path)))
-    prefill()
-    context()
-    rates()
-    transfer()
+    prefill(output)
+    context(output)
+    rates(output)
+    transfer(output)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="compare regenerated figures without overwriting them",
+    )
+    figures = ROOT / "figures"
+    if parser.parse_args().check:
+        with TemporaryDirectory(dir=ROOT) as temp:
+            output = Path(temp)
+            generate(output)
+            expected = {p.name: p.read_bytes() for p in figures.glob("*.pdf")}
+            generated = {p.name: p.read_bytes() for p in output.glob("*.pdf")}
+            if generated != expected:
+                raise ValueError("Regenerated figure files differ from figures/")
+            print(f"Reproduced {len(generated)} byte-identical figures")
+    else:
+        figures.mkdir(exist_ok=True)
+        generate(figures)

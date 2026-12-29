@@ -25,7 +25,7 @@ FIGURES = {
     "prefill": ("R05",),
     "context": ("R05", "R06"),
     "rates": ("R06", "R07"),
-    "transfer": ("R04", "R05", "R07", "S", "U"),
+    "transfer": ("R04", "R05", "R06", "R07", "S", "U"),
 }
 
 
@@ -136,6 +136,13 @@ def structure(source):
 
 @cache
 def report(key):
+    if key == "LIT":
+        # External facts transcribed from the linked works for offline checks.
+        ledger = (ROOT / "README.md").read_text(encoding="utf-8")
+        entries = ledger.split("## External evidence\n\n", 1)[1].split("\n\n", 1)[0]
+        return [
+            re.sub(r"\(https?://[^)]+\)", "", line) for line in entries.splitlines()
+        ]
     return subprocess.check_output(
         ["git", "show", location(key)], cwd=ROOT, encoding="utf-8"
     ).splitlines()
@@ -177,11 +184,13 @@ def measurements(raw):
     clean = uncomment(raw).replace(r"\%", "%").replace(r"\(", "").replace(r"\)", "")
     clean = PIN.sub("", clean)
     clean = re.sub(r"\\(?:sci|rate)\{([\d.]+)\}\{(-?\d+)\}", r"\1e\2", clean)
-    clean = re.sub(r"\\(?:label|ref|cite[pt]?|ctrl|peer)\{[^}]+\}", "", clean)
+    clean = re.sub(r"\\(?:label|ref|cite[pt]?|ctrl|peer|href)\{[^}]+\}", "", clean)
     clean = re.sub(r"\\(?:begin\{tabular\*?\}|cmidrule|includegraphics).*", "", clean)
     clean = re.sub(r"\\multicolumn\{\d+\}|\\times\s*", " ", clean)
     clean = re.sub(
-        r"\b(?:Dory 2\.0 4B|Qwen3\.5-4B|B5\.\d[a-b]?|LOGIC-V2|SHA-256)\b", "", clean
+        r"\b(?:Dory 2\.0 4B|Qwen3\.5-(?:4|0\.8)B|B5\.\d[a-b]?|LOGIC-V2|SHA-256)\b",
+        "",
+        clean,
     )
     return normalize(clean)
 
@@ -197,11 +206,15 @@ def rounds_to(actual, displayed):
     return abs(actual - target) <= Decimal("0.5").scaleb(target.as_tuple().exponent)
 
 
-def exact_test(wins, losses, p):
+def exact_probability(wins, losses):
     n = wins + losses
     tail = sum(math.comb(n, i) for i in range(min(wins, losses) + 1))
+    return min(Decimal(1), Decimal(2 * tail) / 2**n)
+
+
+def exact_test(wins, losses, p):
     require(
-        rounds_to(min(Decimal(1), Decimal(2 * tail) / 2**n), p),
+        rounds_to(exact_probability(wins, losses), p),
         f"Bad exact p for {wins}/{losses}: {p}",
     )
 
@@ -219,6 +232,239 @@ def tex_rows(source, label):
         if "&" in line:
             line = re.sub(r"\\textbf\{([^}]+)\}", r"\1", line)
             yield [c.strip() for c in measurements(line.rstrip("\\")).split("&")]
+
+
+def hop_totals(line):
+    scores = tuple(map(int, row("R05", line)[1:5]))
+    graph = row("R05", line - 27)
+    require(sum(scores) == int(graph[5]) and graph[6] == "40", "Dory hop margins")
+    return scores
+
+
+def check_test(cell, counts, reported=None):
+    """Check the counts against the right comparator, then recompute the test."""
+    pair = PAIR.fullmatch(cell)
+    require(pair and counts == f"{pair[1]}/{pair[2]}", f"Expected {counts}, got {cell}")
+    w, lost = map(int, counts.split("/"))
+    if reported is not None:
+        require(rounds_to(value(reported), pair[3]), f"Check {cell} vs {reported}")
+    exact_test(w, lost, pair[3])
+    return w - lost
+
+
+def graph_tables(source):
+    graph = list(tex_rows(source, "graphs"))
+    items = list(tex_rows(source, "items"))
+    require(len(items) == 10, "Check item test rows")
+    tests = 0
+    for n, (cells, key, i) in enumerate(
+        zip(
+            graph,
+            ["R05"] * 5 + ["R06"] * 5 + ["R07"] * 4,
+            [*range(239, 244), *range(239, 244), *range(152, 156)],
+            strict=True,
+        )
+    ):
+        if key == "R05":
+            name, _, _, _, _, total, reach, join, result = row(key, i)
+            caps = row(key, i + 12)[2]
+            # Every reach group ties. Hop totals therefore suffice for signs
+            # against S0, but cannot recover individual joint/S0 overlaps.
+            delta = [
+                a - b for a, b in zip(hop_totals(i + 27), hop_totals(267), strict=True)
+            ]
+            grouped = f"{sum(d > 0 for d in delta)}/{sum(d < 0 for d in delta)}"
+            comparator = "S0"
+            shown = {"Frozen": "Dory"}.get(name, "")
+        elif key == "R06":
+            name, _, _, total, reach, join, _, result, grouped = row(key, i)
+            caps = row(key, 293 + 2 * (i - 239))[2]
+            comparator = "Frozen"
+            shown = {"Frozen": "Qwen", "S0-421": "Common"}.get(name, "")
+        else:
+            name, reach, join, _, _, total, _, result, _ = row(key, i)
+            caps = row(key, 210 + 2 * (i - 150))[2]
+            grouped = row(key, i + 11)[5]
+            comparator = "Frozen"
+            shown = {152: "Qwen", 153: "Lower S0"}.get(i, "")
+        label = (
+            name.removesuffix("-3e-6")
+            if name.startswith("Joint")
+            else name.replace("S0-421-", "S0 ")
+        )
+        label = (
+            label.replace("Joint-", "Joint ")
+            .replace("S0-421", "S0")
+            .replace("D-421", "D")
+        )
+        require(
+            cells[:6] == [shown, label, reach, join, total, caps],
+            f"Check graph row {cells}",
+        )
+        require(int(reach) + int(join) == int(total), f"Check graph total {name}")
+        if label == comparator:
+            require(cells[6:] == ["—"] * 3, "Unexpected reference contrast")
+        else:
+            require(
+                len(cells) == 8 and cells[6] == comparator, f"Graph comparator {label}"
+            )
+            check_test(cells[7], *grouped.split(", "))
+            tests += 1
+        if name == "Frozen":
+            frozen = int(total)
+            continue
+        # Table 9 has paired Dory and Qwen columns, with the last two
+        # Dory rows using a different comparator.
+        index, col = (n - 1, 1) if key == "R05" else (n - 6, -2)
+        item = items[index]
+        require(
+            item[0] == ("Frozen" if index in (0, 4) else "") and item[col] == label,
+            f"Check graph item label {item}",
+        )
+        net = check_test(item[col + 1], *result.split(", "))
+        require(net == int(total) - frozen, f"Check net change {name}")
+        tests += 1
+    for n in (0, 1):
+        item = items[8 + n]
+        require(
+            item[:2] == ["Reasoning" if n == 0 else "", f"Joint {421 + n}"],
+            "Reasoning label",
+        )
+        net = check_test(item[2], *row("R05", 269 + n)[-1].split(", "))
+        graph_row = row("R05", 242 + n)
+        require(net == int(graph_row[5]) - int(graph_row[2]), "Reasoning contrast")
+        tests += 1
+    return tests
+
+
+def transfer_subtotals(source):
+    """Reconcile the mutually exclusive PTC strata to the main text and tables."""
+    graph = list(tex_rows(source, "graphs"))
+    rows = list(tex_rows(source, "subtotals"))
+    for n, (cells, model) in enumerate(zip(rows, graph, strict=True)):
+        require(cells[:2] == model[:2], f"PTC model order {cells}")
+        catalog, lookup, flow, held_lookup, held_flow, total = map(int, cells[2:])
+        dev = lookup + flow
+        held = held_lookup + held_flow
+        require(total == catalog + dev + held, f"PTC sum {cells}")
+        if n < 5:
+            detail = row("R04", (156, 160, 161, 162, 164)[n])
+            k4 = [sum(map(int, x.split("→")[1].split("·"))) for x in detail[1:5]]
+            require(
+                k4 == [held_lookup, held_flow, lookup, flow], f"Dory K4 split {cells}"
+            )
+            summary = row("R04", (133, 137, 138, 139, 141)[n])
+            require(
+                [catalog, lookup, flow, held] == list(map(int, summary[1:5])),
+                f"Dory strata {cells}",
+            )
+            require(
+                total == int(row("R04", (115, 119, 120, 121, 123)[n])[2]),
+                f"Dory K4 total {cells}",
+            )
+            continue
+        # U lists the two shared controls first. Use the official, pre-edit counts.
+        u = row("U", (13, 15, 14, 16, 17, 18, 19, 20, 21)[n - 5])
+        original = [int(x.split("→")[0]) for x in u[3:]]
+        require(
+            original
+            == [
+                total,
+                dev,
+                catalog + held,
+                catalog,
+                lookup + held_lookup,
+                flow + held_flow,
+            ],
+            f"Qwen uniform {cells}",
+        )
+        if n < 10:
+            r = row("R06", 198 + n - 5)
+            require(
+                list(map(int, r[2:8]))
+                == original[4:] + [catalog, dev, catalog + held, total],
+                f"Qwen common {cells}",
+            )
+            require(
+                held_lookup == 0 and "zero on held-out lookups" in report("R06")[205],
+                "Common lookup",
+            )
+        if n in (5, 7) or n >= 10:
+            i = {5: 124, 7: 125}.get(n, 126 + n - 10)
+            r = row("R07", i)
+            _, pop, usgs, edit, dl, hl, df, hf = row("R07", i + 9)
+            require(
+                [catalog, lookup, flow, held_lookup, held_flow]
+                == [
+                    int(pop) + int(usgs) + int(edit),
+                    int(dl),
+                    int(df),
+                    int(hl),
+                    int(hf),
+                ]
+                and list(map(int, r[2:5])) == [dev, catalog + held, total],
+                f"Qwen follow-up {cells}",
+            )
+    section = measurements(
+        source.split(r"\section{New instances", 1)[1].split(r"\newpage", 1)[0]
+    )
+    # A block can contain multiple correct counts in the wrong order. Match
+    # each headline breakdown to the corresponding rows of Tables 5 and 10.
+    _, overview, dory, qwen = section.split(r"\lead{")
+
+    def integers(block):
+        return [int(x) for x in LITERAL.findall(block) if x.isdigit()]
+
+    scores = [int(r[-1]) for r in rows]
+    graphs = [int(graph[i][4]) for i in (3, 4, 1)]
+    held = [int(r[5]) + int(r[6]) for r in rows[2:5]]
+    require(
+        integers(overview)[:7] == graphs + [40] + held, "Instance and procedure results"
+    )
+    prompts, trials, dev, evaluation, catalog, lookups, flows = integers(overview)[7:]
+    require(
+        trials == dev + evaluation == dev + catalog + lookups + flows
+        and lookups + flows == 40
+        and f"{prompts} saved responses per endpoint" in report("U")[26],
+        "Section 7 denominators",
+    )
+    dory_numbers = integers(dory)
+    require(
+        dory_numbers[:5] == [scores[i] for i in (3, 4, 2, 1, 0)]
+        and dory_numbers[9:13] == [int(rows[3][6]), flows, int(rows[4][6]), flows]
+        and dory_numbers[-2:] == [int(row("R04", i)[1]) for i in (121, 123)],
+        "Dory PTC totals",
+    )
+    store, lookup, flow, _, held_flow, total = map(int, rows[7][2:])
+    require(
+        integers(qwen)[:8]
+        == [total, store, lookup + flow, held_flow, *scores[8:10], *scores[12:14]],
+        "Qwen D decomposition and Joint scores",
+    )
+    abstract = measurements(
+        source.split(r"\begin{abstract}")[1].split(r"\end{abstract}")[0]
+    )
+    graph_scores = [int(graph[i][4]) for i in (8, 9, 5, 12, 13)]
+    common1, common2, frozen, lower1, lower2 = graph_scores
+    require(
+        integers(abstract)
+        == [
+            graphs[0],
+            graphs[1],
+            80,
+            graphs[2],
+            40,
+            *held,
+            common1,
+            common2,
+            422,
+            common2 - frozen,
+            frozen,
+            lower1,
+            lower2,
+        ],
+        "Check abstract comparisons",
+    )
 
 
 def score_tables(source):
@@ -314,50 +560,8 @@ def score_tables(source):
         )
     check("drift", drift)
 
-    graph = list(tex_rows(source, "graphs"))
-    tests = 0
-    for cells, i in zip(
-        graph, [239, 240, 241, 242, 243, 150, 152, 153, 151, 154, 155], strict=True
-    ):
-        if i >= 239:
-            name, _, _, _, _, total, reach, join, result = row("R05", i)
-            caps = row("R05", i + 12)[2]
-            model = "Dory"
-        else:
-            name, reach, join, _, _, total, _, result, _ = row("R07", i)
-            caps = row("R07", 210 + 2 * (i - 150))[2]
-            model = "Qwen"
-        label = (
-            name.removesuffix("-3e-6")
-            if name.startswith("Joint")
-            else name.replace("S0-421-", "S0 ")
-        )
-        label = (
-            label.replace("Joint-", "Joint ")
-            .replace("S0-421", "S0")
-            .replace("D-421", "D")
-        )
-        require(
-            cells[:6]
-            == [model if name == "Frozen" else "", label, reach, join, total, caps],
-            f"Check {model} graph row {cells}",
-        )
-        require(int(reach) + int(join) == int(total), f"Check graph totals {name}")
-        if name == "Frozen":
-            frozen = int(total)
-            continue
-        pair = PAIR.fullmatch(cells[-1])
-        require(pair, f"Missing paired test {name}")
-        wins, losses, p = pair.groups()
-        counts, reported = result.split(", ")
-        require(
-            counts == f"{wins}/{losses}"
-            and rounds_to(value(reported), p)
-            and int(wins) - int(losses) == int(total) - frozen,
-            f"Check {model} {name} vs frozen",
-        )
-        exact_test(int(wins), int(losses), p)
-        tests += 1
+    tests = graph_tables(source)
+    transfer_subtotals(source)
 
     # The Dory PTC report supplies W/L only. Derive exact p, without
     # pretending to have independently re-executed the individual scripts.
@@ -458,7 +662,84 @@ def derived(specs, records):
             int, re.search(r"(\d+) of (\d+) failed trials", records).groups()
         )
         numbers.add(f"{100 * gains / total:.1f}%")
+    if normalize(report("R05")[18]) in records:
+        for i in (18, 19, 20):
+            losses = list(map(value, row("R05", i)[1:5]))
+            numbers.add(f"{losses[1] - min(losses):.4f}")
+    if normalize(report("R04")[83]) in records:
+        best = value(row("R04", 84)[2])
+        for i in (82, 86):
+            numbers.add(str(value(row("R04", i)[2]) - best))
+    if normalize(report("R06")[242]) in records:
+        numbers.add(str(int(row("R06", 243)[3]) - int(row("R06", 239)[3])))
+    if normalize(report("R06")[337]) in records:
+        numbers.add(f"{value(row('R06', 338)[4].split()[0]):.1f}")
+    if normalize(report("R05")[269]) in records:
+        for wins, losses, p in graph_bounds():
+            numbers.update((str(wins), str(losses), p))
     return numbers
+
+
+def graph_bounds():
+    """Minimum losses given only totals, then given each hop margin."""
+    joint, state = hop_totals(270), hop_totals(267)
+    net = sum(joint) - sum(state)
+    forced = sum(max(b - a, 0) for a, b in zip(joint, state, strict=True))
+    for lost in (0, forced):
+        won = net + lost
+        yield won, lost, str(exact_probability(won, lost))
+
+
+def prose_tests(source):
+    sections = [measurements(s) for s in source.split(r"\section{")[1:]]
+
+    def probabilities(text):
+        return re.findall(rf"\bp=({NUMBER})", text)
+
+    transfer, graphs, appendix = sections[6], sections[7], sections[11]
+    # The report describes 422 before 421. The paper orders seeds increasingly.
+    grouped = re.findall(r"(\d+)/(\d+) \(p = ([.\d]+)\)", report("R07")[141])[::-1]
+    raw = [re.split(r"/|, ", row("R07", i)[7]) for i in (128, 129)]
+
+    def qwen_pairs(part, expected):
+        counts = re.findall(r"(\d+)/(\d+) and\s+(\d+)/(\d+)", part)
+        require(len(counts) == 1, "Check paired trial counts")
+        for w, losses, p, reference in zip(
+            counts[0][::2], counts[0][1::2], probabilities(part), expected, strict=True
+        ):
+            require((w, losses, p) == tuple(reference), f"Check {w}/{losses}, p={p}")
+            exact_test(int(w), int(losses), p)
+
+    qwen_pairs(transfer.split("grouping by family")[-1].replace("\n", " "), grouped)
+    qwen_pairs(appendix.split(r"\noindent")[-1], raw)
+    for p, cells in zip(
+        probabilities(graphs), list(tex_rows(source, "graphs"))[3:5], strict=True
+    ):
+        require(PAIR.fullmatch(cells[-1])[3] == p, "Check Joint vs S0 sign test")
+    hops = LITERAL.findall(appendix.split("From ", 1)[0])
+    require(
+        hops
+        == [
+            *row("R05", 267)[1:5],
+            "421",
+            *row("R05", 269)[1:5],
+            "422",
+            *row("R05", 270)[1:5],
+        ],
+        "Check hop margins",
+    )
+    bounds = re.findall(
+        rf"(\d+) wins and\s+(\d+) loss(?:es)?\s+\((?:two-sided McNemar )?p=({NUMBER})",
+        appendix,
+    )
+    require(
+        [(int(w), int(l), p) for w, l, p in bounds] == list(graph_bounds()),
+        "Check McNemar bounds",
+    )
+    require(
+        sum(len(probabilities(s)) for s in sections) == 8, "Check inline test coverage"
+    )
+    return len(grouped) + len(raw) + len(bounds)
 
 
 def evidence(source):
@@ -515,12 +796,17 @@ def evidence(source):
                     f"Check {s!r} against {specs}",
                 )
             checked += 1
-    require(used == set(REPORTS), "Review source coverage")
+    require(used == set(REPORTS) | {"LIT"}, "Review source coverage")
     tests = score_tables(uncomment(body))
+    require(
+        len(PAIR.findall(measurements(body))) == tests,
+        "Unexpected paired table cell",
+    )
+    tests += prose_tests(uncomment(body))
     pins = identities(uncomment(body))
     print(
         f"Verified {checked} literals in {len(groups) // 2} blocks, {intervals} signed intervals, "
-        f"{tests} exact paired tests, {pins} revisions and digests"
+        f"{tests} exact paired tests or bounds, {pins} revisions and digests"
     )
 
 
@@ -561,6 +847,7 @@ def check_build():
     )
     require(
         "??" not in rendered
+        and not re.search(r"\b(TBD|TODO|FIXME|PLACEHOLDER)\b", rendered, re.IGNORECASE)
         and "\ufffd" not in rendered
         and all(
             s in rendered
@@ -569,6 +856,9 @@ def check_build():
                 "References",
                 "Provenance and numerical checks",
                 "LOGIC-V2",
+                "Paired outcomes and transfer subtotals",
+                "Retention recovery",
+                "Deprecated EOT",
                 "Joint 421, diagnostic",
                 "Qwen3.5-4B",
             )
@@ -593,10 +883,29 @@ if __name__ == "__main__":
     parser.add_argument(
         "--build", action="store_true", help="also check PDF and retained logs"
     )
+    parser.add_argument(
+        "--figures",
+        action="store_true",
+        help="regenerate and compare all vector PDFs offline with uv",
+    )
     args = parser.parse_args()
     source = (ROOT / "main.tex").read_text(encoding="utf-8")
     structure(source)
     if args.sources:
         evidence(source)
+    if args.figures:
+        subprocess.run(
+            [
+                "uv",
+                "run",
+                "--offline",
+                "--python",
+                "3.11",
+                "generate_figures.py",
+                "--check",
+            ],
+            cwd=ROOT,
+            check=True,
+        )
     if args.build:
         check_build()

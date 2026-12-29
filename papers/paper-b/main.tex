@@ -18,6 +18,7 @@
 \newcommand{\panelcaption}[1]{\caption{\small #1}}
 \newcommand{\sci}[2]{#1\times10^{#2}}
 \newcommand{\rate}[2]{\(\sci{#1}{#2}\)}
+\newcommand{\compactrows}{\renewcommand{\arraystretch}{1}}
 \newcommand{\paired}[2]{#1 & \(#2\)}
 \newcommand{\digest}[1]{{\ttfamily\scriptsize #1}}
 \newcommand{\revision}[1]{{\ttfamily\small #1}}
@@ -41,22 +42,26 @@ Joint State and Weight Adaptation in\\[3pt]
 Looped Dory 2.0 4B and Single-Pass Qwen3.5-4B\par}
 \end{center}
 
-% evidence: R05:10,26-36,106-110,128,235-245 R06:13-26 R07:3-13,45-65,124-129,150-155
+% evidence: R04:73-86,129-145 R05:10-41,45-49,88-92,106-110,128,235-245,264-270 R06:13-26,186-190,235-245,338-341 R07:13-21,45-65,84-101,124-129,150-155 PACK:20-21
 \begin{abstract}
 \noindent
-A hybrid language model can learn an initial recurrent state, low-rank
-weight updates, or both. In looped Dory
-2.0 4B, training the initial state (S0) alongside the weight
-updates (D) lowered short-text loss by 0.00387 nats per token relative
-to S0. In a matched long-context experiment, the joint fit lowered
-late-token loss by 0.01090 relative to D. After separate
-program training, two joint fits solved 79 and 76 of 80 graphs held out from training,
-up from 48 frozen. In single-pass Qwen3.5-4B, tuning the state learning
-rate separately and removing an artificial boundary put S0 alone
-first on text. Lowering the state rate during program training largely
-restored text retention, yet the joint fits solved only 54 and 31 graphs
-against 63 frozen. The benefit of combining updates depends on the
-model and task. These comparisons leave the role of looping open.
+Does learning a recurrent initial state (S0) improve on low-rank
+weight updates (D)? In looped Dory 2.0 4B, fitting both (Joint)
+reduced short-text loss by 0.00387 nats per token against S0 and
+late-token loss by 0.01090 against D. After program training, Joint
+solved 79 and 76 of 80 new LOGIC-V2 worlds versus 71 for S0, the
+best standalone fit. These instances use familiar graph procedures.
+The reports lack exact paired Joint versus S0 counts. On 40 trials of
+held-out lookup and workflow procedures, D led with 8 passes versus
+6 and 1 for Joint. At the same program rate, single-pass
+Qwen3.5-4B Joint solved 54 and 75 graphs. Seed 422 gained 12 over
+63 frozen at a cost of \(+0.85951\) nats on ordinary text. Lowering
+only the state rate to \rate{3}{-6} largely recovered text retention
+but left standalone S0 underfit. Joint then solved 54 and 31 graphs.
+S0 alone led on unprefixed Qwen text. These results favor separate
+rate sweeps, yet all Dory Joint fits tied the two rates. The selected
+peaks were \rate{3}{-4} in B1 and \rate{1}{-4} in B2--B4.
+The role of looping remains open.
 \end{abstract}
 
 \section{Introduction}
@@ -79,34 +84,31 @@ at every token. We call the two updates \emph{complementary} on a task
 when fitting them together improves on each alone. We test each
 comparison separately. A gain over the frozen model alone is insufficient.
 
-% evidence: R05:12-22,43-49,86-92,227-235 R06:11-26,55-61,113-115,184-192 R07:13-21 S:3-5
-We first vary the learning rate, the way the model starts and how often
-it resets while learning text. We then train fresh adapters on verified
-programs and test execution, including on graphs held apart from
-training. Repeating this design on a second hybrid exposes two ways
-to misread an apparent failure to transfer. An artificial first token can
-inflate the frozen loss, and one missing space can invalidate dozens
-of otherwise useful tool calls. We measure each effect separately.
-
-% evidence: R05:14-41,88-92 R06:11-26 R07:13-21,45-65,78
-Throughout, \emph{Joint} means S0 \(+\) D. On Qwen, the stronger of the two
-single updates changes once we remove the artificial boundary and
-extend the state learning-rate sweep. We report paired differences
-within each checkpoint
-and reserve the cross-model comparison for the direction of transfer.
-
+% evidence: LIT:1-2 R06:26-38,186-206,338-341 R07:124-129
+\lead{When does the ordering reverse?}
+On Qwen3.5-4B, \citet{s0} found a 10.8 percentage point advantage
+for S0 over LoRA on HumanEval. In our programmatic tool calling
+(PTC) test, D led S0 by 92 to 48 with the better of the two lower
+state rates. Even the common-rate S0 fit scored 78. LoRA placement
+is a leading candidate explanation for the reversal. Young adapted
+attention and we adapt feed-forward layers. Tasks and supervision
+also differ. \citet{placement} found that adapting recurrent weights
+hurt sequential \mbox{Qwen3.5-0.8B}, which showed catastrophic forgetting,
+but helped a parallel hybrid. In a sequential stack, a perturbation
+can reach every downstream layer. Our Qwen S0 drift of about
+1.6 nats at \rate{1}{-4} makes topology worth testing alongside
+loop count, although S0 changes the initial state and leaves recurrent
+weights fixed.
 \newpage
 \section{State, weights and the unit of comparison}
 % evidence: R03:265-268 R05:10,47 R06:11-17,26-38 R07:17
 \lead{Two ways to change a frozen model.}
-Let \(H_t=F_\theta(H_{t-1},x_t)\) denote a recurrent layer at token
-\(t\). S0 replaces its zero initial state with a learned matrix. This
-adds storage and initialization traffic but zero extra inference FLOPs
-to the recurrence. Low-rank adaptation (LoRA) instead learns factors
-in \(Wx+BAx\) while holding \(W\) fixed \citep{lora}. D denotes the
-static rank-8 weight adapter below. Joint optimizes S0 and D together.
-Each experiment starts from the released checkpoint.
-
+At token \(t\), a recurrent layer updates \(S_t=F_\theta(S_{t-1},x_t)\).
+S0 replaces its zero initial state with a learned matrix. This adds
+storage and initialization traffic but zero extra inference FLOPs to
+the recurrence. Low-rank adaptation (LoRA) learns factors in
+\(Wx+BAx\) while holding \(W\) fixed \citep{lora}. D denotes our
+static rank-8 update. Joint optimizes S0 and D together.
 % evidence: R03:265-268 R05:10 R06:13-17,26-38 R07:17
 \begin{table}[!ht]
 \centering\small
@@ -124,28 +126,37 @@ component. Placement and parameter counts differ across checkpoints.}
 \end{table}
 
 % evidence: R03:265-268 R05:10,47,143-145 R06:26-38 R07:17
-Dory \citep{dory2,doryarch,gdp} visits its loop four times at K4.
-K1 through K3 run the same loop one to three times.
-The 11 recurrent sites each share a \(96\times32\times64\) initial
-state across visits. Each visit starts afresh with its own running state.
-D uses distinct adapters on 40 feed-forward visits and on the query,
-key, value and output projections at each visit to the three loop
-attention layers. Qwen \citep{qwen35,gateddelta} learns initial states
-at all 24 recurrent layers. Its D updates the gate, up and down
-projections of all 32 feed-forward blocks (Table~\ref{tab:models}).
+Dory \citep{dory2,doryarch,gdp} visits its shared block once at K1
+and four times at K4. The outer loop adds the saved input-block
+output back to the residual stream across visits. Inside a visit,
+Gated DeltaProduct (GDP) evolves \(S_t\) across \emph{tokens}.
+Each of the 11 sites starts each visit with a fresh copy of its
+learned \(96\times32\times64\) state. The running GDP state stays local
+to that visit. D uses distinct updates on 40 feed-forward
+visits and on the query, key, value and output projections at each
+visit to the three loop attention layers. Qwen \citep{qwen35,gateddelta}
+learns states at all 24 recurrent layers. Its D updates the gate, up
+and down projections of all 32 feed-forward blocks (Table~\ref{tab:models}).
 
-% evidence: R03:265-268 R06:26-38
-\lead{What earlier comparisons leave open.}
-\citet{s0} compared standalone state tuning with attention LoRA on
-Qwen3.5-4B using verified coding solutions. Our Qwen comparison
-pairs state tuning with feed-forward LoRA. \citet{placement} varied
-attention, recurrent and feed-forward placement in smaller hybrids
-and found attention particularly efficient. Here we hold placement
-fixed within each model and test the additional value of the state.
-PrefixMemory-Tuning moves a learned memory outside the attention
-head \citep{prefixmemory}. Our soft prompt tests a simpler alternative,
-learning extra input embeddings that traverse the whole model.
+% evidence: R03:265-268 R05:10,45-49 R06:26-38,164-182
+\lead{Inference cost.}
+Qwen's single-pass D can merge into the base weights with zero
+additional adapter operations at inference. BF16 rounding can change
+logits, so we report unmerged scores. Only Dory's per-visit updates
+resist folding into a single shared matrix. In the Qwen long-context
+control, folding D cut median prefill time from 141.8 to 131.6\,ms,
+close to frozen at 131.0\,ms.
 
+% evidence: R05:45-49,84
+An alternative to updating
+the recurrence is to supply learned memory outside the attention
+head \citep{prefixmemory}. Our soft prompt instead learns input
+embeddings processed by the entire model. Its fixed base comprises
+sampled vocabulary embeddings, so even a zero update changes
+predictions. If a server caches the prefix's attention keys and values
+plus recurrent and convolution states, the prefix itself can cost
+almost nothing to prefill per request. Processing the remaining prompt
+and attending to the prefix still take work.
 % evidence: R03:265-266 R05:10,14-22,41,399 R06:30,55-61,71,91,375 R07:45,65
 \lead{Data and uncertainty.}
 We use the same FineWeb-Edu documents in order, matching starts
@@ -164,20 +175,23 @@ effects near zero.
 Both backbones retain their released precision without quantization.
 Dory keeps BF16 weights. Qwen's language path keeps 378 BF16
 tensors and 48 FP32 tensors. We train only the new parameters.
-Unmerged LoRA incurs work at every adapted projection. In Dory,
-distinct adapters on repeated visits also complicate folding those
-products into one shared weight matrix. Appendix~\ref{app:provenance}
+Appendix~\ref{app:provenance}
 identifies the checkpoints, program pack and numerical checks.
-
 \newpage
 \section{Dory gains on text at a cost to retention}
-% evidence: R05:10-41,147,172-196
-\lead{Choosing rates separately (B1).}
-At seed 421 we tested four peak rates per method for 250 updates of
-64 labels. Each winner restarted with a full 1,000-step cosine schedule
-at seeds 421--423. Only the LoRA initializations vary. The three S0
-runs yield one distinct fit. D won at the grid's upper edge (Appendix~\ref{app:controls}). Its best
-rate remains unresolved.
+% evidence: R04:73-86 R05:10-49,88-92,147,172-196 R07:45-65,84-88
+\lead{One rate per fit.}
+Qwen motivates separate rates, but every Dory Joint fit used one
+rate for both components. B1 selected \rate{3}{-4} for Joint and S0. D won at the grid
+edge (\rate{1}{-3}), leaving its optimum unbracketed. B2--B4 fixed
+\rate{1}{-4}. In the 16,000-label B1 screen alone, this cost D
+0.0280 nats above its minimum versus 0.0105 for Joint and 0.0136
+for S0 (Table~\ref{tab:grid}).
+
+% evidence: R05:10-41
+We screened four rates per method at seed 421 for 250 steps of 64
+labels. Winners restarted for 1,000 steps at seeds 421--423. Only
+LoRA initialization varies, so S0 has one distinct fit.
 
 % evidence: R05:14-41,63,143-148,172-196,205-212
 \begin{table}[!ht]
@@ -203,12 +217,9 @@ with the selected rate. Frozen scored 64. Uniform guessing gives 20\%.}
 Joint minus S0 was \(-0.00387\) nats per token
 \([-0.00638,-0.00141]\), with wins on 78 windows. Against D the
 difference was \(-0.00625\) \([-0.01253,+0.00016]\).
-The cost appears on a separate test of following three- and four-hop
-pointers, with 50 prompts each and no caps. D fell from 67 to 46
-correct after tuning, gaining 2 and losing 20 against frozen. Joint
-also fell, from 70 to 57, with 6 gains and 13 losses against frozen
-(Table~\ref{tab:dory}). Selecting on text alone obscures this loss.
-
+On forced pointers (50 prompts each at three and four hops),
+tuning cut D from 67 to 46 correct and Joint from 70 to 57
+(Table~\ref{tab:dory}). Selecting on text alone hides this loss.
 % evidence: R05:6,45-49,59-84
 \begin{figure}[!ht]
 \centering
@@ -223,16 +234,11 @@ first validation window after three warmups.}
 % evidence: R05:6,45-49,59-84
 \lead{Matching trainable size.}
 A 704-token soft prompt after the beginning-of-sequence (BOS) token
-matches S0's 2,162,688 trainable values. It took 421\,ms versus
-123\,ms for shared S0, a \(3.41\times\) prefill cost
-(Figure~\ref{fig:prefill}). Soft minus S0 was \(+0.00720\)
-\([-0.00370,+0.01807]\). A fresh prefix at seed 422 gave
-\(+0.01199\) \([+0.00107,+0.02325]\) against the same S0.
-Caching could change this comparison. These timings exclude incremental decoding.
-Both soft prompts trailed Joint. Each prefix also stores a fixed base
-sampled from vocabulary embeddings, changing the prediction even at
-initialization.
-
+matches S0's 2,162,688 trainable values. At fixed \rate{1}{-4}
+without a sweep, soft minus S0 was \(+0.00720\)
+\([-0.00370,+0.01807]\) and at seed 422 \(+0.01199\)
+\([+0.00107,+0.02325]\). The \(3.41\times\) prefill cost
+(Figure~\ref{fig:prefill}) excludes prefix caching and decoding.
 \newpage
 \section{Does the benefit persist after hundreds of tokens?}
 % evidence: R05:88-92,103-110 R06:57-59,113-117
@@ -251,9 +257,10 @@ inspected documents with full context.
 \centering
 \includegraphics[width=\linewidth]{figures/context.pdf}
 \panelcaption{Contiguous training. Curves show NLL relative to D within
-each backbone. Tables give absolute nats per token. The outer bands use
-reported paired differences and the middle bands use rounded means.
-The two tokenizers cover different spans of text.}
+each backbone. Tables give absolute nats per token. The first and last token-position bands
+(5--64, 257--512) use paired differences. The middle token-position
+bands (65--128, 129--256) subtract rounded means. Qwen shows the
+deprecated EOT boundary and common rate.}
 \label{fig:context}
 \end{figure}
 
@@ -268,16 +275,15 @@ led D by 0.00804. Subtracting that contrast within document gives
 \(-0.00287\) \([-0.00623,+0.00045]\). The advantage persists, with
 little evidence that contiguous training enlarges it.
 
-% evidence: R06:115-135,153-160,365 R07:19-21
+% evidence: R06:115-135,153-160,365 R07:19-21,188-194
 \lead{Qwen.}
-In the last band Joint scored 2.50479 against 2.75790 frozen.
-Joint minus D was \(-0.00182\) \([-0.00591,+0.00228]\) and Joint
-minus S0 was \(-0.00179\) \([-0.00456,+0.00101]\).
+At positions 257--512, Joint minus D was \(-0.00182\)
+\([-0.00591,+0.00228]\) and Joint minus S0 was \(-0.00179\)
+\([-0.00456,+0.00101]\). The artificial EOT still inflates frozen
+loss this late, from 2.52432 bare to 2.75790 with EOT.
 Rescoring without EOT yielded \(-0.00460\)
-\([-0.00914,+0.00042]\) against D. These fits all used the common
-rate. The later experiment with separate rates did not repeat long
-training. A small late advantage under other rates remains possible.
-
+\([-0.00914,+0.00042]\) against D. All fits used a common rate.
+The later separate-rate experiment did not repeat long training.
 % evidence: R05:110,129-131 R06:135,156-158
 \lead{Early and late costs.}
 Even within Joint, giving the model more training context had opposing
@@ -360,20 +366,18 @@ averaging over its supervised tokens. Each model processes 64,000
 labels in pack order, clipping the last program without adding a stop.
 This takes 703 steps on Dory and 694 on Qwen. The last step has zero
 learning rate. Validation weights tokens equally across 78 programs
-(7,068 Dory and 7,167 Qwen labels). Dory's joint fit had the lowest
-validation loss at seed 421 and was repeated at 422. Neither model
-inherits a text fit.
-
+(7,068 Dory and 7,167 Qwen labels). Only Joint was repeated on Dory.
+Its masked validation NLL of 0.000680 at 421 won replication over S0
+(0.000944) and D (0.001428). At 422 it was highest among adapted
+fits (0.001600). The seed spread of 0.000920 exceeds the selection
+gap of 0.000264 (Table~\ref{tab:ptc}). D has one seed, D-421.
 % evidence: R06:186-190,259-277,325-341 R07:84-114,172-181
 \lead{What did the new behavior displace?}
-On Qwen, we measure mean text drift over positions 1--512 against
-frozen at the same boundary, plus A1 program passes on 64 original
-and 20 edited snapshots. A1 supplies the record. It tests whether a
-script can return the visible answer, independently of retrieval.
-At the common rate S0 improved from 80 to 84 forced choices but fell
-from 84 to 2 correct programs. Its text loss rose by 1.60685 nats with EOT
-and 1.62428 without it. Joint also showed large losses on ordinary text.
-
+On Qwen we measure text drift over positions 1--512 against frozen
+at the same boundary. A1 supplies an answer record on 64 original
+and 20 edited snapshots. At the common rate S0 improved from 80
+to 84 forced choices but fell from 84 to 2 correct programs. Its loss
+rose by 1.60685 nats with EOT and 1.62428 without it.
 % evidence: R06:261-277,338-341 R07:84-114,172-183
 \begin{table}[!ht]
 \centering\small
@@ -397,156 +401,164 @@ with EOT and 2.59321 bare. D's rate stays at \rate{1}{-4} throughout.}
 \label{tab:drift}
 \end{table}
 
-% evidence: R07:17-21,84-114,172-181
-\lead{A controlled rate change (B5.4b).}
-The rule required at least 75/84 A1 programs and drift at most
-\(+0.05\) under each boundary. Both standalone state candidates
-failed. We used the specified fallback \rate{3}{-6} in Joint, changing
-only the state rate within each seed. Both joint fits cleared the text thresholds
-(Table~\ref{tab:drift}). Only 421 passed the full rule. All 24 losses
-at 422 involved unknown identifiers on one USGS property. These
-failures are correlated. No supplied program hit the cap in these follow-up fits.
+% evidence: R07:17-21,84-114,118-129,172-181
+\lead{Retention recovery (B5.4b).}
+We required at least 75/84 A1 passes and at most \(+0.05\) drift
+under each boundary. Both S0 candidates failed, triggering the
+prespecified \rate{3}{-6} fallback. This rate failed only on artificial
+EOT. Dropping that check would still select it because \rate{1}{-5}
+failed A1. The fallback barely
+changed bare text but underfit programs, scoring 18/172 PTC with
+masked validation NLL 0.003117 versus 48/172 and 0.000058 at
+\rate{1}{-5}. With D fixed, both Joint fits recovered text retention
+(Table~\ref{tab:drift}). Only 421 cleared A1. All 24 losses
+at 422 involved unknown identifiers on one USGS property.
+B5.4b tests retention recovery with a state that is nearly inert on
+bare text in isolation. Full complementarity remains unresolved.
 
 % evidence: R05:172-176,191-196
-Dory's program fits behaved differently on their own retention test.
-At K4, S0 scored 76/100 on forced pointers and 76/100 on generated
-answers. It kept every frozen forced success. All 12 gains came on
-four-hop prompts. The two joint fits scored 72 and 71 forced. These
-fits start from the same released weights as the text experiment, yet
-the direction of the pointer change differs.
-
+Dory's program S0 retained all frozen forced pointer successes,
+scoring 76/100 forced and 76/100 generated. All 12 forced gains came
+at four hops. Joint scored 72 and 71 forced.
 \newpage
-\section{What transfers to new programs?}
-% evidence: R04:106-115,127-133,149 R06:21-26,186-206 R07:118-142 U:7-13,27
-We score zero-shot PTC with greedy decoding, no demonstration and
-no repair. The same code can run against two catalog snapshots
-or two outcomes of a timed-out write. Thus 136 prompts give 172 trials.
-Of these, 48 use development templates. The other 124 comprise 84
-catalog trials, 24 held-out lookups and 16 held-out workflows.
-A catalog script must retrieve evidence for a subject and property.
-Lookup tasks query synthetic records. Workflows require the correct
-final state even if a write times out. Held-out cases use different
-procedures from the development templates. There is no uniform chance rate for executable programs.
-We use each model's own frozen control.
+\section{New instances and new procedures}
+% evidence: R04:106-115,127-145,149 R05:229-245,264-270 R06:21-26,186-206,235 R07:118-142 U:7-13,27 PACK:20-21
+\lead{Two kinds of transfer.}
+On LOGIC-V2, Joint solved 79 and 76 worlds against 71 for Dory's
+best standalone fit, S0. This tests \emph{instance transfer}. The
+training pack includes reachability and owner joins on other graphs.
+The new worlds have disjoint seeds and vocabulary. Joins require
+all reached owners, including those on intermediate nodes.
+For \emph{procedure transfer} we isolate 40 PTC trials whose lookup
+or workflow templates were held out. D leads there, 8 versus 6 and 1 for Joint.
 
-% evidence: R04:108-125 R05:233-245 R06:21-26 R07:116-129,144-155 S:3-18 U:7-23
+% evidence: R04:106-115,127-133,149 R06:21-26,186-206 R07:118-142 U:7-13,27
+For zero-shot PTC we decode greedily without examples or repair.
+Running some scripts
+on two catalog snapshots or two outcomes of a timed-out write turns
+136 prompts into 172 trials. The 48 development trials use familiar
+templates. The 124 evaluation trials comprise 84 catalog queries,
+24 held-out lookups and 16 held-out workflows. Catalog scripts
+must recover evidence for the subject and property. Workflows
+must leave the correct final state even when a write times out.
+
+% evidence: R04:108-125 R05:233-245 R06:21-26,184-202,233-243 R07:80-88,116-129,144-155 S:3-18 U:7-23
 \begin{figure}[!ht]
 \centering
 \includegraphics[width=\linewidth]{figures/transfer.pdf}
-\panelcaption{Execution after masked training. Dory uses K4 and Qwen
-uses the revised state rates. Frozen and D carry over unchanged on Qwen.
-The spacing diagnostic changes saved source code and stays outside
-the official scores. Graphs require success in both result orders.}
+\panelcaption{Dory K4 and both Qwen rate policies. Qwen reuses frozen
+and D. The open marker shows a spacing edit outside official scores.
+Graphs require both result orders.}
 \label{fig:transfer}
 \end{figure}
 
 % evidence: R04:3,108-145,149-164,198-200 R06:21-26
-\lead{Dory's small lead on PTC.}
-Joint passed 85 and 83 trials, versus 82 for D, 48 for S0 and 2
-frozen (Figure~\ref{fig:transfer}). Each joint seed passed 19/20
-PopQA lookups \citep{popqa} and all 16 development workflows.
-Held-out workflows fell to 4/16 and 0/16. The four passes came from only two scripts (Table~\ref{tab:ptc}). Across all 40 held-out non-catalog trials,
-D led with 8 versus 6 and 1 for Joint. Each joint fit hit three
-generation caps. Limits were 256, 384 and 512 tokens for catalog,
-lookup and workflow programs, respectively. Running the same joint
-checkpoints at K2 yields just 3 and 20 passes. Training at K4 does
-not guarantee transfer to shorter schedules.
+\lead{Dory.}
+Joint passed 85 and 83 PTC trials versus 82 for D, 48 for S0
+and 2 frozen (Figure~\ref{fig:transfer}). Both Joint seeds passed 19/20 PopQA
+queries \citep{popqa} and 16/16 development workflows. On held-out
+workflows they passed 4/16 and 0/16. Only two scripts supplied the
+four passes. Each seed hit three generation caps. Limits were
+256, 384 and 512 tokens for catalog, lookup and workflow programs.
+At K2, the same Joint fits passed just 3 and 20 trials
+overall (Table~\ref{tab:ptc}).
 
-% evidence: R06:186-206 R07:118-142,176-183,205-220
-\lead{Qwen's strongest standalone fit.}
-D scored 92/172, including 60 catalog and 30 development passes.
-Joint scored 31 and 86. Against D these fits gained and lost 0/61
-and 1/7 trials (\(p=\sci{8.674}{-19}\) and \(p=0.07031\)).
-Grouping by procedure
-leaves 0/4 and 1/2 net wins/losses (\(p=0.125\) and \(p=1\)).
-Neither seed solved a held-out lookup or workflow. With 1,024 tokens,
-four frozen trials capped and none capped after adaptation in B5.4b.
-At the earlier common rate, Joint passed 82 and 68. After reducing
-the state rate, the first seed lost ground on PTC while the second
-gained, despite improved text retention for both.
+% evidence: R06:186-208 R07:118-142,176-183,205-220 U:11-21
+\lead{Qwen.}
+D's 92 passes comprise 60 catalog, 30 development and 2 held-out
+workflows. Common-rate Joint scored 82 and 68. After lowering the
+state rate, Joint scored 31 and 86 with no held-out procedure passes.
+At 1,024 tokens, four frozen PTC trials capped and none capped
+after adaptation in B5.4b.
+Against D, grouping by family and procedure template gives 0/4 and
+1/2 net wins/losses (\(p=0.125\) and \(p=1\)).
+Appendix~\ref{app:pairs} gives subtotals and item tests.
 
 \newpage
-\section{Two failures that aggregate scores conceal}
-% evidence: R04:90-99,235-252 R05:229-245 R06:235-245 R07:21,146-170 PACK:20-21
-\lead{A correct query followed by an invalid comparison.}
-The LOGIC-V2 graphs are disjoint from the training pack. The operations
-are familiar. Training includes reachability and owner joins, and every
-adapted Dory fit solved the earlier 80-case logic panel. Here the program
-must find all owners along a dependency chain, including intermediate
-nodes. Starting below the root can therefore omit an owner.
-Reversing the result lists tests the same script twice. Scores
-count each world once. Qwen's follow-up reuses previously measured
-worlds. We did not select rates on graph results. Uniform guessing scores 20\% on direct answers.
-A correct letter alone cannot pass the execution check.
+\section{Which graph gains survive the controls?}
+% evidence: R04:73-86,90-99,102,235-252 R05:229-245,262-280 R06:235-245 R07:21,146-170 PACK:20-21
+\lead{Joint against the stronger standalone fit.}
+Dory Joint solved 79 and 76 worlds versus 71/80 for S0. Every Dory fit
+solved all reachability problems, so only the four join groups can
+separate them. Across hop counts Joint 421 beat S0 in all four,
+giving the smallest attainable two-sided sign-test \(p=0.125\).
+Joint 422 won three and lost one (\(p=0.625\)). Exact paired
+Joint--S0 item counts await the Razer logs. The four-hop scores force at
+least one loss for seed 422 (Appendix~\ref{app:pairs}).
 
-% evidence: R05:231-257,262-270 R06:235-243 R07:118,146-170,205-220
+% evidence: R05:231-257,262-280 R06:235-243,292-301 R07:118,146-170,205-220
 \begin{table}[!ht]
 \centering\small
-\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrrrrr@{}}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrrrlrr@{}}
 \toprule
-& & Reach & Join & Both orders & & \multicolumn{2}{c}{vs.\ own frozen}\\
-\cmidrule(l){7-8}
-Model & Method & /40 & /40 & /80 & Caps & W/L & \(p\)\\
+& & Reach & Join & Both & & \multicolumn{3}{c}{Family by hop}\\
+\cmidrule(l){7-9}
+Model & Method & /40 & /40 & /80 & Caps & Against & W/L & \(p\)\\
 \midrule
-Dory & Frozen & 40 & 8 & 48 & 8 & --- & ---\\
-& S0 & 40 & 31 & 71 & 0 & \paired{26/3}{\sci{1.52}{-5}}\\
-& D & 40 & 5 & 45 & 0 & \paired{4/7}{0.5488}\\
-& Joint 421 & 40 & 39 & 79 & 0 & \paired{31/0}{\sci{9.31}{-10}}\\
-& Joint 422 & 40 & 36 & 76 & 0 & \paired{30/2}{\sci{2.46}{-7}}\\
+Dory & Frozen & 40 & 8 & 48 & 8 & S0 & \paired{0/4}{0.125}\\
+& S0 & 40 & 31 & 71 & 0 & --- & --- & ---\\
+& D & 40 & 5 & 45 & 0 & S0 & \paired{0/4}{0.125}\\
+& Joint 421 & 40 & 39 & 79 & 0 & S0 & \paired{4/0}{0.125}\\
+& Joint 422 & 40 & 36 & 76 & 0 & S0 & \paired{3/1}{0.625}\\
 \midrule
-Qwen & Frozen & 31 & 32 & 63 & 0 & --- & ---\\
-& S0 \rate{1}{-5} & 40 & 25 & 65 & 0 & \paired{13/11}{0.8388}\\
-& S0 \rate{3}{-6} & 29 & 19 & 48 & 5 & \paired{10/25}{0.01667}\\
-& D & 40 & 10 & 50 & 0 & \paired{11/24}{0.04096}\\
-& Joint 421 & 40 & 14 & 54 & 0 & \paired{12/21}{0.1628}\\
-& Joint 422 & 31 & 0 & 31 & 0 & \paired{8/40}{\sci{3.305}{-6}}\\
+Qwen & Frozen & 31 & 32 & 63 & 0 & --- & --- & ---\\
+Common & S0 & 40 & 4 & 44 & 0 & Frozen & \paired{3/4}{1}\\
+& D & 40 & 10 & 50 & 0 & Frozen & \paired{3/4}{1}\\
+& Joint 421 & 40 & 14 & 54 & 0 & Frozen & \paired{3/4}{1}\\
+& Joint 422 & 40 & 35 & 75 & 0 & Frozen & \paired{6/1}{0.125}\\
+\midrule
+Qwen & S0 \rate{1}{-5} & 40 & 25 & 65 & 0 & Frozen & \paired{3/3}{1}\\
+Lower S0 & S0 \rate{3}{-6} & 29 & 19 & 48 & 5 & Frozen & \paired{3/5}{0.7266}\\
+& Joint 421 & 40 & 14 & 54 & 0 & Frozen & \paired{3/4}{1}\\
+& Joint 422 & 31 & 0 & 31 & 0 & Frozen & \paired{1/7}{0.07031}\\
 \bottomrule
 \end{tabular*}
-\panelcaption{All capped attempts count as failures. Dory gets 192
-tokens, Qwen 1,024. W/L counts corrections and regressions against
-the corresponding frozen program. Exact tests pair worlds. Neither
-model changed a pass decision under reversal.}
+\panelcaption{LOGIC-V2. A world must pass in both result orders.
+Caps count as failures (192 tokens on Dory, 1,024 on Qwen). W/L
+counts groups with net gains or losses, omitting ties. Qwen's frozen
+reference measures retention. Its strongest standalone adapter changes
+with the rate.}
 \label{tab:graphs}
 \end{table}
 
-% evidence: R05:235-257,262-280
-The Dory gains all came from joins (Table~\ref{tab:graphs}). Frozen
-passed a list instead of a single root in 20 failures. D queried owners
-correctly on 40/40, then called the unavailable \texttt{.equals()}
-on choice arrays in all 35 failures. Joint improved in every hop
-group, but those four groups give only \(p=0.125\) by sign test.
-Against their own written reasoning at the same cap, the joint programs
-gained and lost 7/1 and 10/4 worlds (\(p=0.07031\) and \(p=0.1796\)).
-The strongest contrast is with frozen programs.
+% evidence: R04:73-86,102 R05:229-257,262-280
+\lead{A correct query followed by an invalid comparison.}
+Dory D has only one seed. D-421 retrieved all owners on 40/40 joins
+but called the unavailable \texttt{.equals()} on choice arrays in
+35/40, leaving it at 45/80 overall. That single error makes D a weak
+comparator. Only Joint was replicated. Its second seed had the highest
+adapted validation NLL (0.001600 versus S0's 0.000944 and D's
+0.001428). The seed spread exceeds the margin that selected Joint
+for replication. We cannot estimate how often D makes this error across seeds.
 
-% evidence: R07:150-170,176-183
-Qwen Joint 422 fell from 75 to 31 graphs after lowering the state rate,
-losing 44 without a gain. Of 36 join execution failures, 30 referred to
-undefined identifiers A or B. Joint 421 stayed at 54 with seven gains and seven
-losses. S0 at \rate{1}{-5} led the revised fits at 65, close to 63 frozen.
+% evidence: R06:235-245,338-341 R07:98-101,150-170,176-183
+\lead{Qwen's trade-off.}
+Common-rate Joint 422 solved 75 worlds, 12 above frozen but with
+\(+0.85951\) bare text drift. Reducing the state rate cut drift to
+\(+0.00578\) and lost 44 worlds without a gain. Of 36 join execution
+failures, 30 used undefined identifiers A or B. Joint 421 stayed at
+54 with seven wins and seven losses. S0 at \rate{1}{-5} led the
+revised fits at 65 (Table~\ref{tab:graphs}).
 
-% evidence: R07:125-142 S:3-18,22-31 U:3-7,19-38
-\lead{A correct property followed by a missing space.}
-Qwen Joint 421 passed only 4/84 catalog trials. In 54 failed trials
-from 37 scripts, the query joined a property ID directly to
-\texttt{?value}. The parser required a space. Inserting it recovered
-51/54 of these selected failures (94.4\%). The other three read the
-wrong field. Catalog passes rose from 4 to 55 with the original
-parser and grader. The official PTC score remains 31/172.
-
+% evidence: R07:125-142 S:3-18,22-31 U:3-7,19-38 LIT:3
+\lead{A separator in catalog queries.}
+Lower-rate Qwen Joint 421 passed 4/84. In 54 failures from 37 scripts,
+\texttt{?value} immediately followed a property ID. The fixture requires
+a space. The \href{https://www.w3.org/TR/sparql11-query/\#grammar}{SPARQL 1.1 grammar}
+matches the longest token, so \texttt{?value} is a variable. A lone
+\texttt{?} marks a zero-or-one path. Inserting a space recovered
+51/54 (94.4\%). Three still read the wrong field. The unedited
+score of 31/172 remains official.
 \newpage
 \section{How far the findings generalize}
 % evidence: S:3-18,22-31 U:3-38
 \lead{Did selecting failures bias the spacing result?}
-A second CPU replay applied the same rule to all 1,224 saved responses
-across nine Qwen checkpoints, covering 1,548 trials. This included
-successes and the unchanged frozen and D controls. Only the revised
-Joint 421 changed. No success was lost. Its diagnostic score of 82/172
+A CPU replay checked all 1,224 saved responses from nine Qwen
+checkpoints (1,548 trials) for the same pattern. Only the lower-rate
+Joint 421 matched. It lost no successes. Its diagnostic 82/172
 closes 51 of the 55 passes separating the seeds (92.7\%).
-The rule was designed after seeing this error. It measures sensitivity
-to one separator on these outputs. Even the larger rule that also
-matched a second variable name changed no further pass decisions.
-
+The rule was designed after seeing the error. Extending it to another
+variable name changed no further decisions.
 % evidence: S:3-18 U:7-23,34-38
 \begin{table}[!ht]
 \centering\small
@@ -567,40 +579,41 @@ misses. D passes every corrected success and ten more trials.}
 \label{tab:space}
 \end{table}
 
-% evidence: R04:3-9,102,143 R05:10,168,196 R06:26 R07:13-21,78,142,183 S:3-18
+% evidence: R04:73-86,129-145 R05:10-49,88-92,126-128,235-257 R06:26,235-245 R07:13-21,78,142,183 S:3-18
 \lead{What counts as evidence of complementarity?}
-Dory's strongest evidence comes from the late text band and the
-repeated transfer to joins. The short-text interval against D still
-includes zero. D led on held-out lookups and workflows combined.
-On Qwen, the state alone leads on bare text, D leads on
-autonomous execution even after the diagnostic
-(Table~\ref{tab:space}), and the best graph result changes with the
-training rate and seed. A low loss on familiar reference programs can
-coexist with a systematic mistake on new tasks.
+Dory Joint outperformed both alternatives most clearly on late text.
+The short-text interval against D includes zero. On graphs, both
+Joint fits beat S0 in aggregate, with few independent groups.
+D led on held-out procedures. Qwen S0 led on bare text and D on
+PTC even after the spacing edit (Table~\ref{tab:space}).
 
-% evidence: R05:10,143-168 R06:26,57-59 R07:13-21,78,183
+% evidence: R04:73-86 R05:10-49,88-92 R07:45-65,84-88
+\lead{Unequal tuning opportunities.}
+Qwen motivates separate rates, yet every Dory Joint fit shared a
+rate across components, \rate{3}{-4} in B1 and \rate{1}{-4} in
+B2--B4. The latter penalized D most in the short screen, and D
+was still improving at \rate{1}{-3}. A wider D sweep and a separate
+rate for each Joint component could change the ordering.
+
+% evidence: R04:108-125 R05:10,143-168 R06:26,57-59 R07:13-21,78,183
 \lead{Can we credit the loop?}
-Each Dory visit starts from the learned state and applies a different
-weight update. This could let successive visits exploit the same
-initial information in different ways. The depth measurements are consistent with this hypothesis.
-The comparison also changes Gated DeltaProduct
-to Gated DeltaNet, the presence of a native BOS, pretraining, tokenizer,
-adapter sites, trainable size and decoding limits. A stronger test would
-vary training depth on the same backbone, match weight placement and
-sweep both rates at each boundary. Fresh documents and additional
-program families would measure how well the selected recipes transfer.
+The K4-only text advantage and K2 program collapse are equally
+consistent with adapters specialized to a visit count. Shortening
+inference changes which trained adapters run. The clean ablation
+is to train and evaluate Dory at K1, a single pass on the same
+backbone, and compare with K4 trained and tested at K4. Match
+placement and tune both rates at each depth. Comparing with Qwen
+also changes recurrence, tokenizer, pretraining and adapter sites.
 
-% evidence: R05:126-128,235-257 R07:13-21,78,84-114,140-142,183 S:3-5
+% evidence: R04:129-145 R05:126-128,172-196,235-257 R07:13-21,78,84-114,140-142,183
 \section{Conclusion}
-Learning the initial state alongside low-rank updates helped looped
-Dory most clearly on late text and owner joins. In single-pass Qwen,
-lowering the state rate protected ordinary text without producing a
-consistent execution gain. For a new hybrid, first measure the frozen
-model on its native text, tune the two rates separately, and retain
-both standalone controls. Then execute generated programs on held-out
-tasks. A comparison based only on validation loss would have missed
-both the array error and the missing space.
-
+Dory Joint improved late text loss and solved 79 and 76 new graph
+instances versus 71 for S0. On forced pointers after program training,
+S0 retained the lead with 76 correct versus 72 and 71 for Joint.
+D led on new procedures. Lowering Qwen's state rate recovered text
+retention without a consistent gain in execution. A useful comparison
+therefore needs both standalone fits, separate rate sweeps and tests
+of what the model loses as well as what it learns.
 \clearpage
 \begingroup
 \small
@@ -691,14 +704,95 @@ All tests are exploratory and unadjusted. A second fit reuses the
 same tasks and adds no independent worlds.
 
 \newpage
+\section{Paired outcomes and transfer subtotals}
+\label{app:pairs}
+\begingroup
+\compactrows
+% evidence: R05:229-245,262-280
+\lead{Bounds on Joint versus S0.}
+Dory S0 solved 17, 19, 18 and 17 worlds at three through six hops.
+Joint 421 solved 20, 20, 20 and 19. Joint 422 solved 20, 18, 20 and
+18. From 76 versus 71 alone, the best possible split is 5 wins and
+0 losses (two-sided McNemar \(p=0.0625\)). At four hops, 18 against
+19 forces a loss. The best feasible split becomes 6 wins and 1 loss
+(\(p=0.125\)). The reports omit the exact Joint--S0 overlap.
+
+% evidence: R05:235-245,262-280 R06:235-243 R07:146-155
+\begin{table}[!ht]
+\centering\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrlrr@{}}
+\toprule
+& \multicolumn{3}{c}{Dory K4} & \multicolumn{3}{c}{Qwen}\\
+\cmidrule(lr){2-4}\cmidrule(l){5-7}
+Reference & Method & W/L & \(p\) & Method & W/L & \(p\)\\
+\midrule
+Frozen & S0 & \paired{26/3}{\sci{1.52}{-5}} & S0 & \paired{11/30}{0.004324}\\
+& D & \paired{4/7}{0.5488} & D & \paired{11/24}{0.04096}\\
+& Joint 421 & \paired{31/0}{\sci{9.31}{-10}} & Joint 421 & \paired{11/20}{0.1496}\\
+& Joint 422 & \paired{30/2}{\sci{2.46}{-7}} & Joint 422 & \paired{16/4}{0.01182}\\
+\midrule
+Frozen & & & & S0 \rate{1}{-5} & \paired{13/11}{0.8388}\\
+& & & & S0 \rate{3}{-6} & \paired{10/25}{0.01667}\\
+& & & & Joint 421 & \paired{12/21}{0.1628}\\
+& & & & Joint 422 & \paired{8/40}{\sci{3.305}{-6}}\\
+\midrule
+Reasoning & Joint 421 & \paired{7/1}{0.07031} & & & \\
+& Joint 422 & \paired{10/4}{0.1796} & & & \\
+\bottomrule
+\end{tabular*}
+\panelcaption{Paired graph worlds. The first block uses the common
+rate, the second lowers Qwen's state rate. The last compares Dory
+programs with written reasoning at the same cap.}
+\label{tab:items}
+\end{table}
+
+% evidence: R04:106-145,149-164 R06:196-208 R07:118-142 U:11-21
+\begin{table}[!ht]
+\centering\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrrrrr@{}}
+\toprule
+& & Catalog & \multicolumn{2}{c}{Development} & \multicolumn{2}{c}{Held out} & Total\\
+\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+Model & Method & /84 & Lookup & Flow & Lookup & Flow & /172\\
+\midrule
+Dory & Frozen & 2 & 0 & 0 & 0 & 0 & 2\\
+& S0 & 34 & 12 & 0 & 2 & 0 & 48\\
+& D & 54 & 4 & 16 & 6 & 2 & 82\\
+& Joint 421 & 57 & 6 & 16 & 2 & 4 & 85\\
+& Joint 422 & 55 & 11 & 16 & 1 & 0 & 83\\
+\midrule
+Qwen & Frozen & 0 & 0 & 0 & 0 & 0 & 0\\
+Common & S0 & 54 & 8 & 16 & 0 & 0 & 78\\
+& D & 60 & 14 & 16 & 0 & 2 & 92\\
+& Joint 421 & 53 & 13 & 16 & 0 & 0 & 82\\
+& Joint 422 & 46 & 8 & 14 & 0 & 0 & 68\\
+\midrule
+Qwen & S0 \rate{1}{-5} & 32 & 12 & 4 & 0 & 0 & 48\\
+Lower S0 & S0 \rate{3}{-6} & 3 & 13 & 1 & 1 & 0 & 18\\
+& Joint 421 & 4 & 11 & 16 & 0 & 0 & 31\\
+& Joint 422 & 55 & 15 & 16 & 0 & 0 & 86\\
+\bottomrule
+\end{tabular*}
+\panelcaption{Official PTC passes by disjoint subset. Flow denotes
+workflows. Catalog and held-out columns together give evaluation.}
+\label{tab:subtotals}
+\end{table}
+\endgroup
+
+% evidence: R07:124-129,142
+\noindent On PTC, the lower-rate Qwen Joint fits gained and lost 0/61 and
+1/7 trials against D (\(p=\sci{8.674}{-19}\) and \(p=0.07031\)).
+
+
+\newpage
 \section{Provenance and numerical checks}
 \label{app:provenance}
 % evidence: R03:265,273 R04:41,354-357 R05:397-399,430-432 R06:371 R07:226-236 PACK:567-569
 \small
 The reports linked below fix the inputs, scripts and checkpoints for
 each comparison. We reproduce the released model revisions, tokenizer
-SHA-256 values and Qwen evaluation seal here. The Dory tokenizer is
-identified by the verified training pack. The source checker compares the manuscript with committed aggregate
+SHA-256 values and Qwen evaluation seal here. The verified training pack
+identifies the Dory tokenizer. The source checker compares the manuscript with committed aggregate
 reports. Raw predictions and weights stay local.
 
 \begin{center}
