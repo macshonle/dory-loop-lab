@@ -78,7 +78,11 @@ def main():
     p.add_argument("--model", type=Path, default=qwen_train.MODEL)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--transformers", action="store_true")
+    p.add_argument("--no-eot-boundary", action="store_true",
+                   help="Score the curve panel without its leading delimiter")
     args = p.parse_args()
+    if args.no_eot_boundary and args.transformers:
+        p.error("--no-eot-boundary is for curve evaluation only")
     if args.out.exists():
         raise FileExistsError(args.out)
     torch.use_deterministic_algorithms(True)
@@ -88,9 +92,10 @@ def main():
         results["independent"] = independent(model, args.model)
         print(results["independent"])
     else:
-        for task in ("curve", "ptc"):
+        results["no_eot_boundary"] = args.no_eot_boundary
+        for task in (("curve",) if args.no_eot_boundary else ("curve", "ptc")):
             _, rows = qwen_train.data(task, 64000)
-            results[task] = qwen_train.validate(model, None, rows)
+            results[task] = qwen_train.validate(model, None, rows, args.no_eot_boundary)
             print(task, results[task].get("nll", "complete"))
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("x", encoding="utf8") as f:
