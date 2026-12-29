@@ -17,6 +17,7 @@ from reportlab.pdfgen.canvas import Canvas
 ROOT = Path(__file__).resolve().parent
 REV = "9b09ec1d26d7fba23d45faa8a3d8d3ecfc1dd952"
 SOURCE = f"{REV}:reports/LIFTED-CAPS-V1.md"
+THINKING = "81ca9688477a7fbab97fb66e8355d6c5729e1401:reports/QWEN-THINKING-A4.md"
 WIDTH = 6.45 * inch
 INK, MUTED, GRID = "#182F43", "#465D71", "#CCD9E2"
 BLUE, ORANGE, TEAL = "#125F8D", "#AD4614", "#006B63"
@@ -107,13 +108,14 @@ class Figure(Canvas):
         for x, y in zip(xs, ys, strict=True):
             self.marker(x, y, color)
 
-    def axis(self, left, right, base, top, maximum, step):
+    def axis(self, left, right, base, top, maximum, step, labels=True):
         def y(value):
             return base + (top - base) * value / maximum
 
         for tick in range(0, maximum + 1, step):
             self.rule(left, y(tick), right, y(tick), GRID if tick else MUTED)
-            self.label(left - 6, y(tick), tick, 8, MUTED, "right")
+            if labels:
+                self.label(left - 6, y(tick), tick, 8, MUTED, "right")
         return y
 
 
@@ -169,6 +171,54 @@ def depth(lines):
     c.save()
 
 
+def thinking_counts(lines, limits):
+    """Read real cutoff cells only. Check the Mac columns against the original runs."""
+    original = table(
+        lines,
+        "| Model | Budget | Pass /40 | Capped /40 | Closed /40 |",
+        "Model",
+        "Budget",
+    )
+    new_lines = subprocess.check_output(
+        ["git", "show", THINKING], cwd=ROOT, encoding="utf-8"
+    ).splitlines()
+    budgets = table(
+        new_lines,
+        "| New tokens | Qwen general | Qwen precise coding | Sprint 07 Qwen greedy thinking | Sprint 07 Dory K4 thinking |",
+        "New tokens",
+    )
+    policies = {
+        "K4": "Sprint 07 Dory K4 thinking",
+        "Qwen": "Sprint 07 Qwen greedy thinking",
+        "General": "Qwen general",
+        "Coding": "Qwen precise coding",
+    }
+    results = {}
+    for policy, heading in policies.items():
+        rows = []
+        for tokens in limits:
+            cell = budgets[f"{tokens:,}",][heading].strip("*")
+            if policy in ("K4", "Qwen") and tokens > 8192:
+                if cell != "—":
+                    raise ValueError(f"Unexpected Mac data for {heading} at {tokens}")
+                continue
+            passed, capped, closed = map(int, cell.split(" / "))
+            if not (0 <= passed <= closed <= 40 and 0 <= capped <= 40 - passed):
+                raise ValueError(f"Invalid counts for {heading} at {tokens}")
+            if policy in ("K4", "Qwen"):
+                mac = original[policy, str(tokens)]
+                if (passed, capped, closed) != tuple(
+                    count(mac[key], 40)
+                    for key in ("Pass /40", "Capped /40", "Closed /40")
+                ):
+                    raise ValueError(
+                        f"Disagreement between reports for {heading} at {tokens}"
+                    )
+            rows.append((passed, capped))
+        results[policy] = rows
+    return results
+
+
 def budgets(lines):
     graphs = table(
         lines,
@@ -177,62 +227,86 @@ def budgets(lines):
         "Arm",
         "Budget",
     )
-    thinking = table(
-        lines,
-        "| Model | Budget | Pass /40 | Capped /40 | Closed /40 |",
-        "Model",
-        "Budget",
-    )
-    c = Figure("budgets", 202, "Successes and truncations at virtual token budgets")
-    panels = [
-        ("Qwen", "A2   Qwen (of 80)", (192, 512, 1024)),
-        ("K4", "A2   Dory K4 (of 80)", (192, 512, 1024)),
-        (None, "A4   Thinking (of 40)", (2048, 4096, 8192)),
-    ]
-    for i, (model, title, limits) in enumerate(panels):
-        left = 157 * i
-        xs = [left + x for x in (57, 94, 131)]
-        c.label(left + 2, 194, title, 9.5, align="left", bold=True)
-        n, maximum = (80, 80) if model else (40, 16)
-        y = c.axis(left + 19, left + 147, 78, 174, maximum, maximum // 4)
-        c.label(left + 1, 64, "Tokens", 8, MUTED, "left")
-        for x, limit in zip(xs, limits, strict=True):
-            c.label(x, 64, f"{limit:,}", 8.5)
-        c.rule(left + 1, 54, left + 148, 54)
-        c.label(left + 1, 45, "Capped responses", 8.2, MUTED, "left", bold=True)
+    a2_limits = (192, 512, 1024)
+    a4_limits = (2048, 4096, 8192, 16384, 32768)
+    thinking = thinking_counts(lines, a4_limits)
+    c = Figure("budgets", 228, "Successes and truncations at virtual token budgets")
+    c.setSubject(f"{SOURCE} | {THINKING}")
+    c.label(1, 220, "A2   Graph passes (of 80)", 9.5, align="left", bold=True)
+    c.label(194, 220, "A4   Thinking passes (of 40)", 9.5, align="left", bold=True)
+    c.rule(187, 1, 187, 226)
 
-        if model:
-            series = [("Written", "Reasoning", BLUE), ("Program", "Program", ORANGE)]
-        else:
-            series = [("K4", "K4", BLUE), ("K2", "K2", TEAL), ("Qwen", "Qwen", ORANGE)]
-        for j, (label, key, color) in enumerate(series):
-            if model:
+    def cap_header(left, right, xs, limits):
+        c.rule(left, 77, right, 77)
+        c.label(left, 67, "Capped at token", 8.3, MUTED, "left", bold=True)
+        for x, limit in zip(xs, limits, strict=True):
+            c.label(x, 67, f"{limit:,}", 8.3, MUTED, bold=True)
+
+    def cap_row(left, xs, index, name, color, values):
+        cy = 51 - 15 * index
+        c.marker(left + 4, cy, color)
+        c.label(left + 11, cy, name, 8.2, color, "left")
+        for j, x in enumerate(xs):
+            c.label(x, cy, values[j] if j < len(values) else "—", 8.5)
+
+    graph_cols = (101, 137, 170)
+    thinking_cols = (296, 334, 372, 410, 448)
+    cap_header(1, 180, graph_cols, a2_limits)
+    cap_header(194, 463, thinking_cols, a4_limits)
+    panels = (
+        ("Qwen", (28, 54, 80), 17, 94, ("Reasoning", "Program")),
+        ("Dory K4", (114, 140, 166), 102, 180, ("Reasoning", "Program")),
+        ("Mac · greedy", (224, 253, 282), 211, 296, ("K4", "Qwen")),
+        (
+            "CUDA · sampled Qwen",
+            (315, 348, 381, 414, 447),
+            302,
+            463,
+            ("General", "Coding"),
+        ),
+    )
+    for i, (title, xs, left, right, keys) in enumerate(panels):
+        c.label((left + right) / 2, 201, title, 8.8, bold=True)
+        graph = i < 2
+        maximum = 80 if graph else 16
+        y = c.axis(left, right, 101, 183, maximum, maximum // 4, labels=i % 2 == 0)
+        limits = a2_limits if graph else a4_limits[: len(xs)]
+        for x, limit in zip(xs, limits, strict=True):
+            c.label(x, 87, f"{limit:,}", 8, MUTED)
+
+        for j, key in enumerate(keys):
+            color = BLUE if not j else ORANGE
+            if graph:
+                model = ("Qwen", "K4")[i]
+                arm = ("written", "program")[j]
                 data = [graphs[model, key, str(b)] for b in limits]
+                scores = [count(row["Pass /80"], 80) for row in data]
+                caps = [count(row["Capped /80"], 80) for row in data]
+                cap_row(1, graph_cols, 2 * i + j, f"{model} {arm}", color, caps)
             else:
-                data = [thinking[key, str(b)] for b in limits]
-            scores = [count(row[f"Pass /{n}"], n) for row in data]
-            capped = [count(row[f"Capped /{n}"], n) for row in data]
-            c.series(
-                xs,
-                [y(score) for score in scores],
-                color,
-                {BLUE: (), ORANGE: (4, 2), TEAL: (2, 2)}[color],
-            )
-            row_y = 32 - 13 * j
-            c.marker(left + 4, row_y, color)
-            c.label(left + 11, row_y, label, 8, color, "left")
-            for x, cap in zip(xs, capped, strict=True):
-                c.label(x, row_y, cap, 8.5)
-            for k, (x, score) in enumerate(zip(xs, scores, strict=True)):
-                # K2 and Qwen coincide at zero for the first thinking cutoff.
-                if not model and key == "K2" and scores[0] == 0 and k == 0:
-                    continue
-                offset = 9
-                if model == "Qwen" and k == 0 and key == "Reasoning":
-                    offset = -9
-                if model and key == "Program" and (model == "K4" or k > 0):
-                    offset = -9
-                c.number(x, y(score) + offset, score, color)
+                scores, caps = zip(*thinking[key], strict=True)
+                label = {
+                    "K4": "Mac K4",
+                    "Qwen": "Mac Qwen",
+                    "General": "General",
+                    "Coding": "Precise coding",
+                }[key]
+                cap_row(194, thinking_cols, 2 * (i - 2) + j, label, color, caps)
+
+            # The two CUDA curves start together at zero. Separate the markers
+            # horizontally at those cutoffs while preserving the measured height.
+            px = list(xs)
+            if key in ("General", "Coding"):
+                for k, x in enumerate(xs):
+                    if thinking["General"][k][0] == thinking["Coding"][k][0]:
+                        px[k] += 5 if j else -5
+            c.series(px, [y(n) for n in scores], color, (4, 2) if j else ())
+            for k, (x, n) in enumerate(zip(px, scores, strict=True)):
+                below = key in ("Program", "Coding")
+                if i == 0 and k == 0:  # At 192 tokens, Qwen's program line is higher.
+                    below = not below
+                offset = 12 if x != xs[k] else -8 if below and n else 8
+                c.number(x, y(n) + offset, n, color)
     c.save()
 
 

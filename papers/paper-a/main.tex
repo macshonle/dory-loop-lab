@@ -22,6 +22,7 @@
 \newcommand{\digest}[1]{{\ttfamily\scriptsize #1}}
 \newcommand{\revision}[1]{{\ttfamily\small #1}}
 \newcommand{\reportlink}[2]{\href{https://github.com/macshonle/dory-loop-lab/blob/9b09ec1d26d7fba23d45faa8a3d8d3ecfc1dd952/reports/#1.md}{#2}}
+\newcommand{\thinkingreport}{\href{https://github.com/macshonle/dory-loop-lab/blob/81ca9688477a7fbab97fb66e8355d6c5729e1401/reports/QWEN-THINKING-A4.md}{Qwen thinking report}}
 \setlength{\parindent}{1.1em}
 \setlength{\parskip}{1.5pt}
 \setlength{\textfloatsep}{12pt plus 2pt minus 2pt}
@@ -40,7 +41,7 @@ Auditing Programmatic Tool Calls and\\[3pt]
 Looped Depth in Two 4B Hybrid Models\par}
 \end{center}
 
-% evidence: LIFTED-CAPS-V1:3-39,135-143,209-212,255-260,275,311-314,354-359 EXTERNAL-QWEN35-4B:1-7,51
+% evidence: LIFTED-CAPS-V1:3-39,135-143,209-212,255-260,275,311-314,354-359,395-417 EXTERNAL-QWEN35-4B:1-7,51 QWEN-THINKING-A4:3-5,38-52,56,69,76
 \begin{abstract}
 \noindent
 Frozen Dory 2.0 4B showed a program-specific gain with depth. From two
@@ -54,8 +55,13 @@ short output limit reversed the ranking of two ways to solve the same
 graphs with Qwen3.5-4B. At 192 tokens, all 40 written joins hit the cap.
 At 1,024 tokens, 37 finished and all were correct. Written answers
 rose from 40/80 to 77/80, overtaking verified programs (65/80).
-The apparent advantage of symbolic execution depended on how
-much space the model had to write an answer.
+On 40 program tasks, Qwen's greedy thinking scored 0/40 on the Mac
+at 8,192 tokens. At that limit, sampled thinking on CUDA scored 4/40
+with the general preset and 2/40 with precise coding. By 16,384
+the presets reached 6/40 and 2/40, all joins, with no further gains
+at 32,768. Both decoding and backend changed. With a verifier, four direct samples
+outscored the best tested thinking policy on each model, 10 to 6
+on Qwen and 18 to 13 on Dory K4.
 \end{abstract}
 
 \section{Introduction}
@@ -90,12 +96,10 @@ outscored K4 on joins and trailed it on reachability. Its written
 answers show why the output limit matters even with fixed weights.
 
 % evidence: LIFTED-CAPS-V1:395-427
-We also ask how to spend a fixed number of recurrent visits per token.
-Under the same sampling policy, a deeper run solved more tasks than
-twice as many shallow draws at both allocations tested. We report
-elapsed time separately because prompt processing, output length and
-batching change the actual cost. A system that draws multiple scripts
-also needs a way to select a correct one.
+At a fixed number of recurrent visits per token, a deeper run beat
+twice as many shallow draws under the same sampling policy.
+We report time separately because prompt processing, response length
+and batching change the cost. Multiple draws also require a selector.
 
 \newpage
 \section{Experimental design}
@@ -130,9 +134,8 @@ the architecture and pretraining history.
 % evidence: LIFTED-CAPS-V1:5,56-60,255,275,393-399 DEPTH-PTC-AUDIT:10-12,114-129
 \lead{Units of analysis.}
 A1 compares responses to supplied records with autonomous lookup.
-A2 compares direct and programmatic graph solutions. A3 is reserved
-for a companion study of hypermedia interfaces. A4 compares decoding
-policies on selected A1 and A2 tasks. The panels overlap
+A2 compares direct and programmatic graph solutions. A4 compares
+decoding policies on selected A1 and A2 tasks. The panels overlap
 (Table~\ref{tab:units}), so we never pool their scores.
 
 % evidence: LIFTED-CAPS-V1:5,58-60,218,255,275 DEPTH-PTC-AUDIT:10-12,114-129
@@ -405,14 +408,15 @@ open. For K2, K4 and Qwen the old limits reproduced the pass and cap
 flags for all 480 graph and 120 thinking responses, plus all thinking
 closure flags. We compared only the flags.
 
-% evidence: LIFTED-CAPS-V1:318-322,342-359,361-375
+% evidence: LIFTED-CAPS-V1:318-322,342-359,361-375 QWEN-THINKING-A4:38-50
 \begin{figure}[!ht]
 \centering
 \includegraphics[width=\linewidth]{figures/budgets.pdf}
-\panelcaption{Pass counts above and capped generations below, at successive
-virtual token limits. A2 uses visible reasoning or a program. A4 uses a
-private thinking span followed by a program. In A4, K2 and Qwen coincide
-at zero at 2,048 tokens. The vertical scales and denominators differ.}
+\panelcaption{Virtual token limits. Curves show passes and the rows
+below count capped generations. A2 compares written answers and
+programs. A4 compares programs after private thinking. Mac runs end
+at 8,192 tokens. The CUDA curves extend to 32,768.}
+
 \label{fig:budgets}
 \end{figure}
 
@@ -434,33 +438,111 @@ nine reachability gains without a loss. On joins alone the split was
 5/2 (\(p=0.453\)). A matched output ceiling still leaves different
 prompt lengths, tool access and realized costs.
 
-% evidence: LIFTED-CAPS-V1:39,60,361-375,527-544 TRIAL-AUDIT:48-56
-\lead{Apply the same caution to private thinking.}
-A4 uses each model's native thinking mode with matched greedy decoding
-and an 8,192-token limit. We grade only the program after a single
-closing tag. K2 and K4 reached their final scores by 4,096 tokens,
-with 39/40 spans closed apiece. Both closed all 40 by 8,192.
-Qwen's 0/40 describes a failure under this policy. It capped on 10/10
-joins and four workflows. Joins account for 9/13 K4 passes.
-On the other 30 tasks, K4 passed 4 and Qwen 0 (4/0, \(p=0.125\)).
+% evidence: LIFTED-CAPS-V1:39,60,361-375,527-544 TRIAL-AUDIT:48-56 QWEN-THINKING-A4:40-52,76,85
+\lead{A closed thinking span can still yield a failed program.}
+On A4 we grade only the program after a single closing tag. With
+greedy thinking on the Mac, K2 and K4 reached 4 and 13 passes by
+4,096 tokens. Each closed 39/40 spans there and all 40 by 8,192.
+Qwen closed 26/40 but passed none under the same policy. It capped
+on all ten joins and four workflows. Of K4's 13 passes, nine were
+joins. On the other 30 tasks, K4 beat greedy Qwen 4 to 0
+(4/0, \(p=0.125\)). Does sampling change which tasks Qwen can solve?
 
-% evidence: QWEN-CARD:1-2
-The \href{https://huggingface.co/Qwen/Qwen3.5-4B/blob/851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a/README.md}{Qwen model card}
-\citep{qwen35} recommends sampling, with a presence penalty of 1.5
-for general thinking and 0.0 for precise coding. It suggests 32,768
-output tokens for most queries. These settings remain untested here.
+\newpage
+\section{How much does the thinking policy matter?}
+\label{sec:thinking}
+% evidence: DEPTH-PTC-AUDIT:114-129 LIFTED-CAPS-V1:58-60,395-399 QWEN-THINKING-A4:3-5,69,76,80-85
+A4 draws ten tasks each from lookups, edits, workflows and joins
+by identity (seed 50421), without filtering on previous outcomes.
+Qwen's original 0/40 with greedy thinking at 8,192 tokens was
+decoding-policy dependent. At that cutoff general thinking solved four
+tasks and precise coding solved two. Greedy decoding used
+MLX on a Mac in batches of ten. Sampling used CUDA on an RTX 4090
+Laptop GPU in batches of two. Matching the prompts and cutoff leaves
+policy, backend and batch size confounded.
+
+% evidence: QWEN-CARD:1-2 QWEN-THINKING-A4:80-85
+\lead{Two model-card presets.}
+Both use top-\(p\) 0.95 and top-\(k\) 20 \citep{qwen35}.
+General uses temperature 1.0 and presence penalty 1.5. Precise coding
+uses temperature 0.6 and presence penalty 0.0. Both parameters change together.
+Each preset uses one draw per task from a shared table of random numbers
+(seed 421), indexed by task and token position.
+
+% evidence: LIFTED-CAPS-V1:361-375 QWEN-THINKING-A4:38-52,85
+\begin{table}[!ht]
+\centering\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rcccc@{}}
+\toprule
+& \multicolumn{2}{c}{Mac, greedy} & \multicolumn{2}{c}{CUDA, sampled Qwen}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+New tokens & Qwen & Dory K4 & General & Precise coding\\
+\midrule
+2,048 & 0 / 14 / 26 & 9 / 14 / 27 & 0 / 21 / 20 & 0 / 19 / 23\\
+4,096 & 0 / 14 / 26 & 13 / 4 / 39 & 0 / 17 / 23 & 0 / 14 / 26\\
+8,192 & 0 / 14 / 26 & 13 / 0 / 40 & 4 / 5 / 37 & 2 / 6 / 34\\
+16,384 & --- & --- & 6 / 0 / 40 & 2 / 5 / 35\\
+32,768 & --- & --- & 6 / 0 / 40 & 2 / 5 / 35\\
+\bottomrule
+\end{tabular*}
+\panelcaption{A4 thinking. Each cell gives passes / caps / closed
+thinking spans out of 40. A response can cap after closing its span.
+Each column reuses the same responses. Dashes mark unobserved budgets.}
+\label{tab:thinking}
+\end{table}
+
+% evidence: QWEN-THINKING-A4:3-5,11-24,36,40-52
+\lead{All recovered passes were joins.}
+General finished all 40 tasks by 16,384 tokens, solving 6/10 joins.
+Precise coding stalled at 2/10. Five joins still hit its 32,768-token
+cap, three with repetitive tails. Neither preset gained another pass
+after 16,384 or solved any of the 30 non-joins (Table~\ref{tab:thinking}).
+
+% evidence: QWEN-THINKING-A4:40-48,54-65
+\begin{table}[!ht]
+\centering\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+& & \multicolumn{2}{c}{vs.\ Qwen greedy} & \multicolumn{2}{c}{vs.\ Dory K4}\\
+\cmidrule(lr){3-4}\cmidrule(l){5-6}
+Qwen preset & New tokens & W/L & \(p\) & W/L & \(p\)\\
+\midrule
+General & 8,192 & \paired{4/0}{0.125} & \paired{0/9}{0.00391}\\
+Precise coding & 8,192 & \paired{2/0}{0.500} & \paired{0/11}{0.000977}\\
+General & 32,768 & \paired{6/0}{0.03125} & \paired{1/8}{0.03906}\\
+Precise coding & 32,768 & \paired{2/0}{0.500} & \paired{0/11}{0.000977}\\
+\bottomrule
+\end{tabular*}
+\panelcaption{Exploratory two-sided McNemar tests. W/L counts tasks
+passed only by the named preset or only by the Mac comparator, which
+always used 8,192 tokens.}
+\label{tab:thinkingpairs}
+\end{table}
+
+% evidence: QWEN-THINKING-A4:3-5,44-48,54-65,107
+K4 led general thinking 13/40 to 6/40 with one-quarter of the maximum
+token allowance (exploratory \(p=0.03906\), Table~\ref{tab:thinkingpairs}).
+Five successes overlapped. General solved the one join K4 missed.
+Against precise coding at 32,768, general gained five and lost one
+(\(p=0.21875\)). A single draw on ten joins gives little information
+about other seeds or other procedures.
+
+% evidence: QWEN-THINKING-A4:82-85,107-121
+\lead{Pairing checks.}
+The \thinkingreport{} confirms the same A4 plan and 20,751 input
+tokens per preset (Appendix~\ref{app:audit}). Two CPU replays per preset agreed byte for byte.
+All 13 K4 successes matched directly. The report maps one mistyped
+failure ID to the only missing task.
 
 \newpage
 \section{Spending inference time on depth, thinking or samples}
 \label{sec:compute}
-% evidence: DEPTH-PTC-AUDIT:114-129 LIFTED-CAPS-V1:58-60,395-399,419-431
-A4 samples ten tasks each from ordinary lookups, edits, workflows
-and joins by identity (seed 50421), independent of outcomes or lengths.
-One script must pass every required world. Only joins have a uniform
-choice baseline (20\%). No-call returns fail. We take four independent
-draws without feedback at temperature 0.6 and top-\(p\) 0.95.
-Ordered pass@\(k\) credits any success among the first \(k\) samples,
-charges for all \(k\) and assumes an oracle can identify a correct script.
+% evidence: LIFTED-CAPS-V1:58-60,395-399,419-431
+On the Mac we disable thinking and take four independent draws
+without feedback at temperature 0.6 and top-\(p\) 0.95. Ordered pass@\(k\) credits any
+success among the first \(k\) samples and charges for all \(k\).
+An oracle must identify a script that passes every required world.
+Only joins have a uniform choice baseline (20\%). No-call returns fail.
 
 % evidence: LIFTED-CAPS-V1:395-417,421-427 TRIAL-AUDIT:46-53
 \lead{Matched sampled comparisons.}
@@ -502,7 +584,8 @@ K4 pass@4 & Qwen pass@4 & \(18\to10\) & \paired{3/11}{0.0574} & \paired{1/1}{1}\
 \end{tabular*}
 \panelcaption{A4. Wins favor the second policy. The first two rows are
 post hoc comparisons. Six templates group catalog tasks, joins and
-four workflows. Qwen capped on 0/40 greedy and 3/160 sampled responses.}
+four workflows. With thinking off, Qwen capped on 0/40 greedy and
+3/160 sampled responses.}
 \label{tab:policies}
 \end{table}
 
@@ -517,17 +600,14 @@ single timings cannot establish equal cost.
 \section{Interpretation and limits}
 % evidence: DEPTH-PTC-AUDIT:6-12,54-58,76-81 LIFTED-CAPS-V1:36,279-285,298
 \lead{How much of the depth gain is syntax?}
-The earlier run used limits of 256, 384 and 512 tokens for store,
-knowledge and workflow scripts. Among the 163 attempts where both K2
-and K4 scripts parsed without capping, K4 solved 36 and K2 solved 12.
-This subset retained all 24 corrections. In 20 of them the K2 program
-failed during execution. On the 22 attempts where both interpreters
-returned normally, K4 led 16 to 12 (4/0, \(p=0.125\)). No workflow
-survived that restriction. Conditioning on model behavior selects
-different tasks, so the last comparison cannot estimate a pure reasoning
-effect. At the longer limit K2 and K4 kept their original overall scores
-even after all their one-shot caps disappeared. The step from K3 to K4
-was less consistent, with 17 gains and 9 losses (\(p=0.169\)).
+With limits of 256, 384 and 512 tokens for store, knowledge and
+workflow scripts, 163 paired attempts parsed without capping. K4 led
+K2 by 36 to 12, retaining all 24 corrections. K2 failed on execution
+in 20 of them. Where both interpreters returned normally, K4 led
+16 to 12 over 22 attempts (4/0, \(p=0.125\)). No workflow survived
+this restriction. Conditioning on behavior selects tasks, so this
+cannot isolate reasoning. Lifting the caps preserved both totals.
+K4 versus K3 was less consistent (17 gains, 9 losses, \(p=0.169\)).
 
 % evidence: LIFTED-CAPS-V1:39,48,409-417,423-427,471-475,486-490,501-505,516-525
 \lead{Order and verification.}
@@ -544,40 +624,47 @@ thinking reached 13/40 in 3,420\,s (8/3 in favor of sampling,
 \(p=0.227\)). Repeating the prompt raised total tokens from 91,971
 to 112,488 but reduced generated tokens from 70,117 to 26,192.
 
-% evidence: LIFTED-CAPS-V1:50,375,395-399,507,521-525
-\lead{Memory pressure.}
-The Qwen workflow thinking batch took 18,606\,s under active swapping
-on a 16\,GiB Mac. The join batch took 1,385\,s for the same 8,192
-decode steps under lower swap use. We retain both observations and
-exclude aggregate Qwen thinking time from steady-state throughput
-comparisons. Even the 26 Qwen responses with closed thinking spans
-failed verification. With thinking disabled, Qwen solved 9/10 joins
-greedily and 10/10 with pass@4. Whether more space or sampling
-would improve its thinking results remains open.
+% evidence: PLAN:13 LIFTED-CAPS-V1:395-399,409-412
+\lead{Latency with a verifier.}
+Dory's \reportlink{PLAN}{loop block} uses fixed-size recurrent state
+and only three full-attention layers per visit. When memory bandwidth
+limits local decoding, batching the four pass@4 lanes lets them share
+weight reads and a single prefix prefill. Stopping all lanes at the
+first verified success could further widen the latency advantage over
+serial thinking, though we did not time these optimizations.
+
+% evidence: LIFTED-CAPS-V1:50,375,395-399,413-417,507,521-525 QWEN-THINKING-A4:3-5,44-48,69,76
+\lead{Direct execution on Qwen.}
+With thinking off, Qwen solved 9/40 greedily and 10/40 at pass@4.
+Both scores exceed general thinking's 6/40. All direct successes
+were joins (9/10 and 10/10). The Mac's greedy Qwen
+thinking batch for workflows took 18,606\,s under active swapping on
+16\,GiB, versus 1,385\,s for joins at the same 8,192 steps. We exclude
+its aggregate time from steady-state throughput claims and make no
+cross-machine speed comparison.
 
 % evidence: LIFTED-CAPS-V1:27-31,62-73 PTC-BASELINE:124-130 LOGIC-V2:72-76
 \lead{Missing controls.}
-The converse experiment would run four physical visits with
-K2-like conditioning, holding the budget input at \(2/4\).
-Another two-visit schedule could use \((2,4)\) followed by \((4,4)\),
-avoiding Tail's jump from the first cycle. Both are proposals.
-Varying the one-shot examples, including showing an owner join
-instead of a reachability query, would test dependence on the
-demonstration. A comparison between checkpoints cannot isolate looping.
+Four visits at a fixed K2-like budget signal of \(2/4\) would test
+the converse of early exit. Visits \((2,4)\) and \((4,4)\) could
+reduce Tail's jump. Demonstrating a join instead of reachability
+would test sensitivity to the example. Neither a shorter run nor
+a second model isolates looping.
 
 % evidence: LIFTED-CAPS-V1:27-31,37-39,48,135-143,354-359 TRIAL-AUDIT:42-56
 \section{Conclusion}
-Dory's largest gains from K2 to K4 were in executable programs.
-On joins, the traces locate most corrections in the argument passed
-to the owner rule. Written answers on the same graphs changed little.
-Matching K4's endpoints in two visits recovered none of its gains over K2.
-Which combination of processing and conditioning matters remains open.
+Dory's gains from K2 to K4 concentrated in programs. On joins, most
+corrections changed the argument to the owner rule. Written answers
+changed little. Matching K4's endpoints in two visits recovered none
+of its program gains over K2.
 
+% evidence: QWEN-THINKING-A4:3-5,38-52,69,76 LIFTED-CAPS-V1:354-359,395-417,521-525
 Qwen's written answers overtook its programs as more joins finished.
-The same lesson applies to its unfinished thinking responses. A model
-comparison under a common deadline measures the full procedure,
-including how often it reaches a final answer. Appendix~\ref{app:audit}
-identifies the underlying records and the exploratory analyses.
+Qwen's greedy thinking on the Mac scored 0/40 at 8,192 tokens. With sampling on
+CUDA, general reached 6/40 and precise coding 2/40 by 16,384.
+Neither gained at 32,768. With a verifier, direct pass@4 beat the
+best tested serial thinking policy on both backbones, 18 versus 13
+on Dory K4 and 10 versus 6 on Qwen.
 
 \clearpage
 \begingroup
@@ -592,22 +679,25 @@ identifies the underlying records and the exploratory analyses.
 \label{app:audit}
 % evidence: LIFTED-CAPS-V1:75-97,548-570 EXTERNAL-QWEN35-4B:42-56 PTC-BASELINE:3-8
 \small
-The \reportlink{LIFTED-CAPS-V1}{primary report} lists per-job hashes
-for 4,292 decisions or generations across 17 jobs. Two independent
-CPU grading passes produced byte-identical trial files for every job.
-The \reportlink{PTC-BASELINE}{earlier run} had already established
-12 K2 and 36 K4 one-shot successes on these tasks. The pre-inference
-seal locks the inputs by hash. It does not establish preregistration.
+The \reportlink{LIFTED-CAPS-V1}{primary report} covers 4,292 decisions
+or generations in 17 jobs with byte-identical CPU grading replays.
+The \reportlink{PTC-BASELINE}{earlier run} also scored 12 at K2 and
+36 at K4 on one-shot tools. The seal fixes inputs, without preregistration.
 
 \begin{center}
-\small
+\renewcommand{\arraystretch}{1}
 \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}ll@{}}
 \toprule
 Dory BF16 & \revision{af684721c4ab7e71eb63fb60b70146f2faae8aa5}\\
 Qwen BF16 & \revision{851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a}\\
 Dory tokenizer & \digest{623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7}\\
 Qwen tokenizer & \digest{5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42}\\
-Pre-inference seal & \digest{f5a8061a45e558d4918ab3261eab1cebcee7d0b811d176a39085fec05d2d850b}\\
+Mac inference seal & \digest{f5a8061a45e558d4918ab3261eab1cebcee7d0b811d176a39085fec05d2d850b}\\
+% evidence: QWEN-THINKING-A4:82-85,107-121
+CUDA report & \revision{81ca9688477a7fbab97fb66e8355d6c5729e1401}\\
+A4 inference seal & \digest{6fd299e8101a8320164af83d2ee2fc9934f0921b15d2a3aa6548d6b4bed60867}\\
+General replay & \digest{6be978d0e11a71dbe120e050962ca551372c1f8208568c6e41c577deb83c396a}\\
+Coding replay & \digest{0c28b409d4e9cb40b8488834f247211b03b2dcf75ab5694aae6bee17a581dcb2}\\
 \bottomrule
 \end{tabular*}
 \end{center}
@@ -618,21 +708,18 @@ The \reportlink{EXTERNAL-QWEN35-4B}{matched protocol},
 \reportlink{LOGIC-V2}{graph controls},
 \reportlink{STORE-CONTROL}{supplied records},
 \reportlink{STORE}{catalog checks} and \reportlink{PTC}{fixture checks}
-describe the tasks and grading. A synthetic FP32 check of the two
-shortcuts and native K2 against PyTorch found maximum absolute logit
-error below \(\sci{7.16}{-7}\) in prefill and a cached step. Our
-repetition check flags tails where at least half the 125 overlapping
-four-token sequences in the last 128 tokens repeat. The post hoc
-CPU audit checked the replay receipts and inspected archived
-traces for literal returns, query errors and evidence. It also paired
-sample allocations and thinking outcomes outside joins.
+cover scoring. Against PyTorch, synthetic FP32 checks of both shortcuts
+and K2 gave maximum absolute logit error below \(\sci{7.16}{-7}\)
+in prefill and cached decoding. Repetition flags at least half of 125
+overlapping four-token sequences repeating in the last 128 tokens.
+The post hoc CPU audit checked receipts, inspected traces and paired
+sample allocations and non-join thinking outcomes.
 
 % evidence: PTC:42-45,54-58 PTC-BASELINE:111-130
 \section{A complete one-shot prompt}
 \label{app:prompt}
 The first K4 knowledge prompt uses the development entity-ID template
-and seed 420. The fictional context, distractors and native delimiters
-are included. Lines wrap for display.
+and seed 420. We wrap the original text for display.
 
 \lstinputlisting[basicstyle=\ttfamily\scriptsize,columns=fullflexible,
 keepspaces=true,breaklines=true,breakatwhitespace=false,breakindent=0pt,

@@ -13,8 +13,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 REV = "9b09ec1d26d7fba23d45faa8a3d8d3ecfc1dd952"
 PRIMARY = "LIFTED-CAPS-V1"
+THINKING = "QWEN-THINKING-A4"
+THINK_REV = "81ca9688477a7fbab97fb66e8355d6c5729e1401"
+THINK_SHA = "68b8559a9a6adb7573b726065f583f4b99d9844f0b92f23671895d8c79d1fc5b"
+BUDGET_SHA = "5fcf700cbe3dcafdd459c676e48d968978e5be8ef291812426d489ab7870e57b"
 REPORTS = {
     PRIMARY,
+    "PLAN",
     "DEPTH-PTC-AUDIT",
     "EXTERNAL-QWEN35-4B",
     "LOGIC-V2",
@@ -23,7 +28,7 @@ REPORTS = {
     "STORE",
     "STORE-CONTROL",
 }
-SOURCES = REPORTS | {"TRIAL-AUDIT", "QWEN-CARD"}
+SOURCES = REPORTS | {"TRIAL-AUDIT", "QWEN-CARD", THINKING}
 PROMPT_SHA = "97f0c9ebcb92a58a8b87ec2176815db1deaf3c57f54f5be485618234ec258d97"
 AUDIT_SHA = "d81f5f99791622cba5649fa21c565de0ad269572c383aa01dd0c8f3ee0f9a6fb"
 
@@ -79,6 +84,15 @@ def bibliography():
 def structure(source):
     text = uncomment(source)
     balanced(text, "main.tex")
+    require(
+        not re.search(r"\b(?:A3|HATEOAS|S0|PEFT)\b", text, re.IGNORECASE),
+        "Paper A covers frozen A1, A2, A4 and A5 only",
+    )
+    require(
+        f"/blob/{THINK_REV}/reports/{THINKING}.md" in text
+        and r"\thinkingreport{}" in text,
+        "Check the Qwen thinking report link",
+    )
     stack = []
     for op, env in re.findall(r"\\(begin|end)\{([^}]+)\}", text):
         if op == "begin":
@@ -130,6 +144,12 @@ def structure(source):
         require(
             f"{REV}:reports/{PRIMARY}.md".encode() in pdf, f"Check provenance of {path}"
         )
+        if path == "figures/budgets.pdf":
+            require(
+                f"{THINK_REV}:reports/{THINKING}.md".encode() in pdf
+                and sha256(pdf).hexdigest() == BUDGET_SHA,
+                "Check the verified two-report budget figure",
+            )
     print(
         f"{len(cited)} citations, {len(labels)} labels, {len(figures)} vector figures"
     )
@@ -148,6 +168,14 @@ def report(name):
         return (
             notes.split("## Model card guidance\n\n")[1].split("\n\n")[0].splitlines()
         )
+    if name == THINKING:
+        raw = subprocess.check_output(
+            ["git", "show", f"{THINK_REV}:reports/{name}.md"], cwd=ROOT
+        )
+        require(
+            sha256(raw).hexdigest() == THINK_SHA, "Check the pinned thinking report"
+        )
+        return raw.decode("utf-8").splitlines()
     require(name in REPORTS, f"Unexpected report {name}")
     return subprocess.check_output(
         ["git", "show", f"{REV}:reports/{name}.md"], cwd=ROOT, encoding="utf-8"
@@ -217,20 +245,24 @@ def rounds_to(actual, printed):
     return abs(actual - target) <= Decimal("0.5").scaleb(target.as_tuple().exponent)
 
 
+def exact_p(wins, losses):
+    n = wins + losses
+    tail = sum(math.comb(n, k) for k in range(min(wins, losses) + 1))
+    return min(Decimal(1), Decimal(2 * tail) / (2**n))
+
+
 def paired_tests(block, records):
     """Check the signed discordances together with the reported and exact p."""
     tests = PAIR.findall(block)
     require(len(tests) == block.count(r"\paired{"), "Malformed paired result")
     for wins, losses, p in tests:
-        matches = re.findall(rf"(?<!\d){wins}/{losses}, ({NUMBER})", records)
+        matches = re.findall(rf"(?<!\d){wins}/{losses}(?:, | \| )({NUMBER})", records)
         require(
             any(rounds_to(value(x), p) for x in matches),
             f"Missing W/L and p: {wins}/{losses}, {p}",
         )
         wins, losses = int(wins), int(losses)
-        n = wins + losses
-        tail = sum(math.comb(n, k) for k in range(min(wins, losses) + 1))
-        exact = min(Decimal(1), Decimal(2 * tail) / (2**n))
+        exact = exact_p(wins, losses)
         require(rounds_to(exact, p), f"Incorrect exact p: {wins}/{losses}, {p}")
     # Check the A4 policy order as well as the marginal totals. Several
     # comparisons share a score or test statistic in the same excerpt.
@@ -326,28 +358,290 @@ def score_tables(source):
     )
 
 
+def markdown_rows(name, first, last):
+    for line in report(name)[first - 1 : last]:
+        require(line.startswith("|"), f"Expected {name} table at {line}")
+        yield [part.strip().strip("*") for part in line.strip("|").split("|")]
+
+
+def tex_table(source, label):
+    before = source.split(r"\label{tab:" + label + "}")[0]
+    header, rows = before.rsplit(r"\begin{table}", 1)[1].split(r"\midrule", 1)
+    cells = [
+        [part.strip() for part in line.rstrip("\\").split("&")]
+        for line in rows.split(r"\bottomrule")[0].strip().splitlines()
+    ]
+    return header, cells
+
+
+def thinking_curve(source):
+    """Check every cutoff, including absent Mac data, and reconcile the strata."""
+    mac = {}
+    for model, budget, *scores in markdown_rows(PRIMARY, 367, 375):
+        mac[model, int(budget)] = tuple(int(cell.split("/")[0]) for cell in scores)
+    header, table = tex_table(source, "thinking")
+    require(
+        "New tokens & Qwen & Dory K4 & General & Precise coding" in header,
+        "Check the thinking column order",
+    )
+    curve = {}
+    limits = (2048, 4096, 8192, 16384, 32768)
+    for budget, row, tex in zip(
+        limits, markdown_rows(THINKING, 44, 48), table, strict=True
+    ):
+        limit, general, coding, greedy, k4 = row
+        expected = [limit, greedy, k4, general, coding]
+        require(
+            limit == f"{budget:,}"
+            and tex == [cell.replace("—", "---") for cell in expected],
+            f"Check pass/cap/closure cells at {budget}",
+        )
+        for name, cell in zip(
+            ("Qwen", "K4", "General", "Precise coding"), expected[1:], strict=True
+        ):
+            if name in ("K4", "Qwen") and budget > 8192:
+                require(cell == "—", "Mac runs stop at 8,192")
+                continue
+            counts = tuple(map(int, cell.split(" / ")))
+            if name in ("K4", "Qwen"):
+                require(
+                    counts == mac[name, budget],
+                    f"Mac disagreement for {name} at {budget}",
+                )
+            passed, capped, closed = counts
+            require(
+                0 <= passed <= closed <= 40 and 0 <= capped <= 40 - passed,
+                f"Bad cell {cell}",
+            )
+            curve[name, budget] = counts
+    require(
+        max(limits) == 4 * max(b for model, b in curve if model == "K4"),
+        "Check token ratio",
+    )
+
+    # Reconcile the four disjoint strata and both seven-way failure ledgers.
+    for col, (preset, start) in enumerate((("General", 13), ("Precise coding", 18)), 1):
+        *parts, total = markdown_rows(THINKING, start, start + 4)
+        require(
+            [r[1] for r in parts]
+            == ["Store /10", "Counterfactual /10", "Workflow /10", "Logic joins /10"]
+            and all(r[0] == preset for r in [*parts, total]),
+            "Check A4 strata",
+        )
+        for i in range(2, 8):
+            require(
+                sum(value(r[i]) for r in parts) == value(total[i]),
+                f"{preset} subtotal column {i}",
+            )
+        counts = tuple(map(int, total[2:5]))
+        require(
+            curve[preset, 32768] == curve[preset, 16384] == counts
+            and tuple(map(int, parts[-1][2:4])) == counts[:2],
+            f"Check {preset} plateau, join passes and caps",
+        )
+        outcomes = [int(r[col]) for r in markdown_rows(THINKING, 28, 34)]
+        require(
+            sum(outcomes) == 40 and tuple(outcomes[:2]) == counts[:2],
+            f"Check outcomes for {preset}",
+        )
+
+    return curve, mac
+
+
+def thinking_results(source):
+    """Bind the item tests and repeated summary counts to their policies."""
+    curve, mac = thinking_curve(source)
+    scores = {}
+    for block in (markdown_rows(PRIMARY, 403, 417), markdown_rows(PRIMARY, 466, 525)):
+        for stratum, model, policy, correct, *_ in block:
+            scores[stratum, model, policy] = int(correct.split("/")[0])
+
+    def passes(model, policy):
+        parts = [
+            scores[k, model, policy]
+            for k in ("Store", "Counterfactual", "Workflow", "Logic")
+        ]
+        total = scores["All", model, policy]
+        require(sum(parts) == total, f"Check {model} {policy} strata")
+        return total
+
+    for model in ("Qwen", "K4", "K2"):
+        require(
+            passes(model, "thinking") == mac[model, 8192][0], f"Mac total for {model}"
+        )
+    for policy in ("greedy", "pass@4"):
+        require(
+            passes("Qwen", policy) == scores["Logic", "Qwen", policy],
+            "Check non-thinking Qwen joins",
+        )
+
+    # paired_tests recomputes p. Here also bind each W/L to its preset, cutoff
+    # and baseline. Both Mac references always use the 8,192-token result.
+    header, comparisons = tex_table(source, "thinkingpairs")
+    require(
+        header.index("Qwen greedy") < header.index("Dory K4"), "Reversed comparators"
+    )
+    for row, tex in zip(markdown_rows(THINKING, 60, 63), comparisons, strict=True):
+        require(row[:2] == tex[:2] and len(tex) == 4, f"Check paired row {row[:2]}")
+        name, limit = row[:2]
+        for i, baseline in enumerate(("Qwen", "K4")):
+            pair = PAIR.fullmatch(tex[i + 2])
+            require(
+                pair
+                and f"{pair[1]}/{pair[2]}" == row[2 + 2 * i]
+                and value(pair[3]) == value(row[3 + 2 * i]),
+                f"Check {name} at {limit} vs {baseline}",
+            )
+            net = curve[name, int(value(limit))][0] - mac[baseline, 8192][0]
+            require(
+                int(pair[1]) - int(pair[2]) == net,
+                f"Check {name} signed wins vs {baseline}",
+            )
+
+    # Repeated numbers in prose can be individually legal yet reversed.
+    def check_numbers(text, expected, label):
+        actual = [value(v) for v in LITERAL.findall(measurements(text))]
+        require(actual == expected, f"Check {label} numbers {actual}")
+
+    g8 = curve["General", 8192][0]
+    c8 = curve["Precise coding", 8192][0]
+    g32, c32 = (curve[k, 32768][0] for k in ("General", "Precise coding"))
+    greedy, k4 = (mac[k, 8192][0] for k in ("Qwen", "K4"))
+    q4, d4 = passes("Qwen", "pass@4"), passes("K4", "pass@4")
+    abstract = source.split(r"\end{abstract}")[0].split("On 40 program tasks,")[1]
+    check_numbers(
+        abstract,
+        [
+            greedy,
+            40,
+            8192,
+            g8,
+            40,
+            c8,
+            40,
+            16384,
+            g32,
+            40,
+            c32,
+            40,
+            32768,
+            q4,
+            g32,
+            d4,
+            k4,
+        ],
+        "abstract",
+    )
+    summary = source.split(r"\section{Conclusion}")[1].split(r"\clearpage")[0]
+    check_numbers(
+        summary,
+        [greedy, 40, 8192, g32, 40, c32, 40, 16384, 32768, 4, d4, k4, q4, g32],
+        "conclusion",
+    )
+    direct = source.split(r"\lead{Direct execution on Qwen.}")[1].split("The Mac's")[0]
+    qgreedy = passes("Qwen", "greedy")
+    check_numbers(
+        direct,
+        [qgreedy, 40, q4, 40, 4, g32, 40, qgreedy, 10, q4, 10],
+        "Qwen direct vs thinking",
+    )
+    methods = source.split(r"\lead{Two model-card presets.}")[1].split(
+        r"\begin{table}"
+    )[0]
+    preset_values = re.search(
+        r"top-p ([\d.]+), top-k (\d+), .*?temperature ([\d.]+) and presence penalty (\d\.\d).*?temperature ([\d.]+) and presence penalty (\d+)",
+        report(THINKING)[79],
+    )
+    require(preset_values and "seed 421" in report(THINKING)[83], "Check preset source")
+    check_numbers(methods, [*map(value, preset_values.groups()), 421], "Qwen settings")
+    result = source.split(r"\label{tab:thinkingpairs}")[1].split(
+        r"\lead{Pairing checks.}"
+    )[0]
+    general_pair = next(markdown_rows(THINKING, 62, 62))
+    require(
+        "gained five and lost one" in report(THINKING)[64]
+        and "gained five and lost one" in result
+        and g32 - c32 == 5 - 1,
+        "Check general vs precise coding discordances",
+    )
+    check_numbers(
+        result,
+        [k4, 40, g32, 40, value(general_pair[5]), 32768, exact_p(5, 1)],
+        "thinking comparisons",
+    )
+    plateau = source.split(r"\lead{All recovered passes were joins.}")[1].split(
+        r"\begin{table}"
+    )[0]
+    check_numbers(
+        plateau, [40, 16384, g32, 10, c32, 10, 32768, 16384, 30], "join subtotals"
+    )
+    checks = source.split(r"\lead{Pairing checks.}")[1].split(r"\newpage")[0]
+    tokens = [value(r[6]) for r in markdown_rows(THINKING, 13, 22) if r[1] == "All /40"]
+    require(
+        tokens[0] == tokens[1] == value(next(markdown_rows(PRIMARY, 414, 414))[6]),
+        "Thinking prompt tokens",
+    )
+    check_numbers(checks, [tokens[0], k4], "A4 pairing checks")
+    greedy_text = source.split(
+        r"\lead{A closed thinking span can still yield a failed program.}"
+    )[1].split(r"\newpage")[0]
+    other = k4 - scores["Logic", "K4", "thinking"]
+    check_numbers(
+        greedy_text,
+        [
+            mac["K2", 4096][0],
+            mac["K4", 4096][0],
+            4096,
+            mac["K4", 4096][2],
+            40,
+            40,
+            8192,
+            mac["Qwen", 8192][2],
+            40,
+            k4,
+            30,
+            other,
+            greedy,
+            other,
+            greedy,
+            exact_p(other, greedy),
+        ],
+        "Mac thinking and non-join test",
+    )
+    return 2
+
+
 def identities(source):
-    """Bind model revisions, tokenizer identifiers and seal to the pinned ledger."""
+    """Bind each printed identifier to its own report and artifact."""
     hashes = re.findall(r"\\digest\{([^}]+)\}", source)
     revisions = re.findall(r"\\revision\{([^}]+)\}", source)
-    require(len(hashes) == 3 and len(revisions) == 2, "Missing provenance entries")
-    for label, pin in zip(
+    require(
+        len(revisions) == 3 and len(hashes) == 6 and revisions[-1] == THINK_REV,
+        "Check the Qwen report commit or provenance table",
+    )
+    for pin, (name, line) in zip(
+        hashes + revisions[:-1],
         (
-            "Dory tokenizer",
-            "Qwen tokenizer",
-            "pre-inference seal",
-            "Dory BF16",
-            "Qwen BF16",
+            (PRIMARY, 91),
+            (PRIMARY, 93),
+            (PRIMARY, 89),
+            (THINKING, 114),
+            (THINKING, 118),
+            (THINKING, 119),
+            (PRIMARY, 90),
+            (PRIMARY, 92),
         ),
-        hashes + revisions,
         strict=True,
     ):
         size = 64 if pin in hashes else 40
         require(
-            re.fullmatch(rf"[a-f0-9]{{{size}}}", pin)
-            and any(label in row and pin in row for row in report(PRIMARY)),
-            f"Check {label} pin",
+            re.fullmatch(rf"[a-f0-9]{{{size}}}", pin) and pin in report(name)[line - 1],
+            f"Check identifier at {name}:{line}",
         )
+    require(
+        hashes[1] in report(THINKING)[111] and revisions[1] in report(THINKING)[82],
+        "Qwen model or tokenizer mismatch",
+    )
     return len(hashes)
 
 
@@ -369,7 +663,10 @@ def evidence(source):
         used.update(spec.split(":")[0] for spec in specs.split())
         records = report_text("\n".join(excerpt(spec) for spec in specs.split()))
         for pin in re.findall(r"\\(?:digest|revision)\{([^}]+)\}", uncomment(raw)):
-            require(pin in records, f"Check {pin} against {specs}")
+            require(
+                pin in records or (pin == THINK_REV and f"{THINKING}:" in specs),
+                f"Check {pin} against {specs}",
+            )
         block = measurements(raw)
         for pair in INTERVAL.findall(block):
             require(
@@ -406,10 +703,11 @@ def evidence(source):
             checked += 1
     require(used == SOURCES, f"Missing sources {SOURCES - used}")
     score_tables(uncomment(body))
+    tests += thinking_results(uncomment(body))
     hashes = identities(uncomment(body))
     print(
         f"Verified {checked} literals in {len(groups) // 2} blocks, {tests} exact paired tests, "
-        f"{intervals} intervals, {hashes} SHA-256 digests and two model revisions"
+        f"{intervals} intervals, {hashes} SHA-256 digests, two model revisions and report {THINK_REV[:7]}"
     )
 
 
@@ -450,6 +748,9 @@ def check_build():
     )
     require(
         "??" not in rendered
+        and not re.search(
+            r"\b(?:A3|HATEOAS|S0|PEFT|TBD|TODO|FIXME)\b", rendered, re.IGNORECASE
+        )
         and "\ufffd" not in rendered
         and all(
             s in rendered
@@ -460,6 +761,10 @@ def check_build():
                 "A complete one-shot prompt",
                 "Finch 17741",
                 "K2-as-K4-tail",
+                "Precise coding",
+                "32,768",
+                "0.03906",
+                THINK_REV,
             )
         ),
         "Check PDF text and references",
