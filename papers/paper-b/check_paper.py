@@ -1147,7 +1147,11 @@ def check_build():
     require(
         "plainnat.bst" in blg
         and "../refs.bib" in blg
-        and not re.search(r"(?i)warning|error message|skipping|couldn't open", blg),
+        and not re.search(
+            r"(?i)warning|error message|skipping|couldn't open",
+            # Classic BibTeX lists built-in function counts, including zero calls.
+            re.sub(r"(?m)^warning\$ -- 0$", "", blg),
+        ),
         "Review main.blg",
     )
     pdf = (ROOT / "main.pdf").read_bytes()
