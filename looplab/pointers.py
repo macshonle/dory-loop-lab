@@ -319,20 +319,25 @@ S0_SIGNATURE = {
 }
 
 
-def load_s0(path):
-    """Check and decode the same bytes used to fingerprint the run, before MLX."""
+def load_s0(path, *, require_original_fit=True):
+    """Check the original fit for pointer evaluations, or a compatible serving export.
+
+    Both paths validate the tensors and any supplied digest against the same bytes.
+    """
     from safetensors.numpy import load
 
     path = Path(path)
     if path.suffix != ".safetensors":
         raise ValueError("Expected an S0 .safetensors checkpoint")
-    meta = json.loads(path.with_suffix(".json").read_bytes())
-    if meta.get("signature") != S0_SIGNATURE:
-        raise ValueError("Incompatible S0 fit signature")
     raw = path.read_bytes()
     sha = hashlib.sha256(raw).hexdigest()
-    if meta.get("sha") != sha:
-        raise ValueError("S0 checkpoint hash mismatch")
+    sidecar = path.with_suffix(".json")
+    if require_original_fit or sidecar.exists():
+        meta = json.loads(sidecar.read_bytes())
+        if require_original_fit and meta.get("signature") != S0_SIGNATURE:
+            raise ValueError("Incompatible S0 fit signature")
+        if meta.get("sha") != sha:
+            raise ValueError("S0 checkpoint hash mismatch")
     states = load(raw)
     if (
         set(states) != {f"p{i}" for i in S0_SITES}
