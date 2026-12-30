@@ -246,14 +246,14 @@ def compare(left, right):
     result["diagnostic"] = {
         k: paired.compare(left["diagnostic"][k], right["diagnostic"][k], "ptc") for k in PTC
     }
-    if "pointers" in left:
+    if "pointers" in left and "pointers" in right:
         x, y = left["pointers"], right["pointers"]
         result["pointers"] = {k: _paired(x[k], y[k]) for k in ("forced", "generated")}
         result["pointers"]["margin"] = margin(x["margin"], y["margin"])
     return result
 
 
-def analyze(system, block):
+def analyze(system, block, cache=None):
     selected, screen = block["selected"], block["screening"]
     items = block["endpoints"]
     names = list(contrasts(system, selected, items))
@@ -262,6 +262,8 @@ def analyze(system, block):
     stats, data = {}, {}
     for name, item in items.items():
         stats[name], data[name] = endpoint(system, name, item)
+    if cache is not None:
+        cache[system] = data
     frozen = data["Frozen"]
     for name, info in stats.items():
         if data[name]["manifest"] != frozen["manifest"]:
@@ -284,6 +286,18 @@ def analyze(system, block):
     return dict(selected=selected, screening=screen, endpoints=stats, pairs={
         a+" vs "+b: compare(data[a], data[b]) for a, b in names
     })
+
+
+def depth_pairs(index, data):
+    """Compare separately trained, rate-matched K4 and K1 on shared tasks."""
+    result = {}
+    for name, right in data["k1"].items():
+        if name == "OD421" and index["k4"]["selected"] != index["k1"]["selected"]:
+            continue
+        key = "S0" if name == "S0421" else name
+        if key in data["k4"]:
+            result[name] = compare(data["k4"][key], right)
+    return result
 
 
 def table(header, rows):
@@ -316,9 +330,12 @@ def system_tables(system, results):
     pairs = {_label(k): v for k, v in results["pairs"].items()}
     second = "eot" if system == "qwen" else "bos"
     yield f"#### {TITLES[system]}"
-    yield (f"The selected offset rate was **{results['selected']}**. "
-           "The rate next to each O421 row identifies the standalone screening fit. "
-           "O422 and all combinations use the selected rate.")
+    rate = results["selected"]
+    decision = (f"Standalone O passed the retention gate at **{rate}**."
+                if results["screening"][rate] else
+                f"All standalone O rates failed retention. **{rate}** was the lowest tested rate.")
+    uses = "OD421 uses" if system == "k1" else "O422 and the offset combinations use"
+    yield f"{decision} {uses} this rate. Each O421 row lists its own screening rate."
     yield table("Fit|Masked NLL|PTC /172|Eval /124|Held /40|Store /84|Switch /20|A1 /84|"
                 "Reach /40|Join /40|Both /80",
                 ([n, f"{r['masked']:.8f}", *(r[k] for k in (
@@ -404,7 +421,7 @@ def markdown(results):
         "PTC counts 48 development and 124 evaluation trials. Evaluation includes 40 held-out "
         "lookups and workflows plus 84 Store trials. Switch requires both snapshots to pass on "
         "each of 20 counterfactuals already included in Store. A1 supplies the record for 84 "
-        "programs. Both requires a successful LOGIC-V2 program in each result order.",
+        "programs. The Both column counts LOGIC-V2 programs that pass in both result orders.",
         "Text changes subtract the same system’s Frozen NLL over 512 labels per document. "
         "The retention gate requires both changes ≤ +0.05 and at least 75/84 on A1. "
         "Pointers use 100 four-hop questions. Unparsed generations include refusals. A cap can "
@@ -423,6 +440,18 @@ def markdown(results):
     ]
     for system, result in results.items():
         sections.extend(system_tables(system, result))
+        if "depth" in result:
+            sections.extend([
+                "#### Independent K4 vs K1, seed 421",
+                "Wins favor K4. The two depths use their own conditioning and trainable visits. "
+                "LoRA capacity changes with depth. S0 and O keep the same parameter count. "
+                "Each comparison uses the same rate at both depths.",
+                table("Arm|PTC /172|By template|By split|Both /80|Family × hop|Join /40|A1 /84",
+                      ([_label(n), *(wl(r["ptc"][k]) for k in ("item", "template", "split")),
+                        wl(r["logic"]["item"]), wl(r["logic"]["family_hop"]),
+                        wl(r["join"]["item"]), wl(r["a1"]["item"])]
+                       for n, r in result["depth"].items())),
+            ])
     return "\n\n".join(sections) + "\n"
 
 
@@ -433,7 +462,10 @@ def main():
     args = parser.parse_args()
     index = read(args.index)
     systems = (args.system,) if args.system else SYSTEMS
-    results = {system: analyze(system, index[system]) for system in systems}
+    data = {}
+    results = {system: analyze(system, index[system], data) for system in systems}
+    if "k1" in data and "k4" in data:
+        results["k1"]["depth"] = depth_pairs(index, data)
     stem = "a3-pairs" + ("-" + args.system if args.system else "")
     report = markdown(results)
     (ROOT / (stem + ".json")).write_text(json.dumps(results, indent=2, allow_nan=False) + "\n",

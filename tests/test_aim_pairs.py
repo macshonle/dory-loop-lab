@@ -112,6 +112,18 @@ class PairTests(TestCase):
         self.assertNotIn("runs/", text)
         self.assertEqual(pairs.margin({"x": 2.}, {"x": 1.})["ci95"], [1., 1.])
 
+    def test_depth_pairs_align_s0_and_match_the_rate(self):
+        _, data = pairs.program_data(*fixture())
+        records = {"k1": {"S0421": data, "OD421": data},
+                   "k4": {"S0": dict(data, pointers={}), "OD421": data}}
+        index = {"k1": {"selected": "1e-5"}, "k4": {"selected": "3e-6"}}
+        result = pairs.depth_pairs(index, records)
+        self.assertEqual(list(result), ["S0421"])
+        self.assertNotIn("pointers", result["S0421"])
+        self.assertEqual(result["S0421"]["ptc"]["item"]["ties"], 172)
+        index["k1"]["selected"] = "3e-6"
+        self.assertIn("OD421", pairs.depth_pairs(index, records))
+
     def test_sealed_qwen_endpoint_and_pointer_rows(self):
         flags, supplied, summary = fixture()
         with TemporaryDirectory() as temp:
