@@ -123,6 +123,8 @@ class ContextStatsTests(TestCase):
         for student in ("snapshot", "s0", *stats.OPTIONAL, "ce", "o", "so"):
             self.assertIn((student, "teacher"), pairs)
             self.assertIn((student, "frozen"), pairs)
+            self.assertIn((student, "S0"), pairs)
+            self.assertIn((student, "J421"), pairs)
         for pair in (("snapshot", "s0low"), ("s0low", "ce"), ("so", "S0"), ("so", "J421")):
             self.assertIn(pair, pairs)
         self.assertEqual(len(pairs), len(set(pairs)))

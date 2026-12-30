@@ -150,9 +150,14 @@ def contrasts(names, primary, best):
     yield primary, "ce"
     if "anchor" in names:
         yield "anchor", primary
-    for k in dict.fromkeys((primary, "so", best)):
+    # Keep the validation winner and the highest-scoring execution arms
+    # auditable even when the rankings disagree.
+    for k in dict.fromkeys((best, *students)):
         yield k, "S0"
-    yield best, "J421"
+        yield k, "J421"
+    for k in ("o", "ohigh", "so"):
+        if k in names:
+            yield k, primary
     yield "o", "O421-3e-6"
     yield "so", "SO421"
 
