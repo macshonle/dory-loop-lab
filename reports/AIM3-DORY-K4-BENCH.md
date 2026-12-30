@@ -1,4 +1,79 @@
-# Aim 3 · Local Dory 2.0 4B K4
+# Aim 3 · Local Dory 2.0 4B on the mesh benchmark
+
+**All three configurations passed 23/28 after repairs.** Under the updated contract, K4 won two tasks that K2 missed, and K2 won two that K4 missed. K2 took **40.3% less wall time** (449.986 vs 753.484 seconds). With only four discordant final outcomes, this run gives little evidence about a depth advantage.
+
+## Contract update and depth ablation · 30 December 2026
+
+| Measure | Baseline K4 · `a6827ef` | Updated K4 · `42dcb63` | Updated K2 · `42dcb63` |
+| --- | ---: | ---: | ---: |
+| Core, Tier 0 → Tier 0+1 | 16/20 → 16/20 | 15/20 → 16/20 | 14/20 → 15/20 |
+| Cross-service, Tier 0 → Tier 0+1 | 6/8 → 7/8 | 7/8 → 7/8 | 7/8 → 8/8 |
+| **All, Tier 0** | **22/28 (78.6%)** | **22/28 (78.6%)** | **21/28 (75.0%)** |
+| **All, Tier 0+1** | **23/28 (82.1%)** | **23/28 (82.1%)** | **23/28 (82.1%)** |
+| Model requests | 52 (36 + 16) | 52 (40 + 12) | 48 (36 + 12) |
+| `/whyBlocked` recoveries | 8 (6 + 2) | 8 (5 + 3) | 8 (5 + 3) |
+| IFC blocks | 3 (2 + 1) | 4 (1 + 3) | 4 (3 + 1) |
+| Idempotent replays | 2 (2 + 0) | 2 (2 + 0) | 2 (2 + 0) |
+| Canceled lanes | 13 (8 + 5) | 12 (10 + 2) | 10 (7 + 3) |
+| Preference pairs | 1 (0 + 1) | 1 (1 + 0) | 3 (2 + 1) |
+| Core wall time | 482.621 s | 577.077 s | 331.952 s |
+| Cross-service wall time | 209.485 s | 176.407 s | 118.034 s |
+| **Combined wall time** | **692.106 s** | **753.484 s** | **449.986 s** |
+| Peak MLX, core (bytes) | 9,414,542,434 | 9,452,668,184 | 9,154,572,874 |
+| Peak MLX, cross-service (bytes) | 9,414,134,114 | 9,412,706,850 | 9,154,556,490 |
+| **Overall peak MLX** | **8.768 GiB** | **8.803 GiB** | **8.526 GiB** |
+
+Parenthesized sums show core + cross-service. No tasks were skipped. The suite clocks exclude loading. Peaks are maxima across requests, matched by model and seed. K2 used four fewer requests. Across just the 28 greedy calls, the recorded times totaled 297.985 s at K2 and 506.035 s at K4. Output lengths can differ.
+
+### Paired outcomes on the updated contract
+
+| Tasks | Tier 0 K4 only / K2 only | Exact two-sided *p* | Tier 0+1 K4 only / K2 only | Exact two-sided *p* |
+| --- | ---: | ---: | ---: | ---: |
+| Core (20) | 2 / 1 | 1.000 | 2 / 1 | 1.000 |
+| Cross-service (8) | 1 / 1 | 1.000 | 0 / 1 | 1.000 |
+| **All (28)** | **3 / 2** | **1.000** | **2 / 2** | **1.000** |
+
+Each task name contributes one matched pair. Tier 0 requires a verified first-call pass. Tier 0+1 uses the final verifier verdict. For the [exact McNemar test](../looplab/ptc/confirm.py), double the lower binomial tail at the smaller discordant count under a 50/50 split and cap at 1. The depths shared 19 greedy passes and 21 final passes. A large *p* here does not establish equivalence.
+
+- **K4 alone** passed `create` and `create-linked` at both cutoffs, plus `wd-limit-recovery` at Tier 0. K2 accessed a nested receipt before awaiting the commit, whose result exposes `committed` directly. Both create attempts failed at line 3, column 14 after write selection, which precluded retries. On the Wikidata task, K2 repaired the order of awaiting the query and reading its bindings.
+- **K2 alone** passed `block-public-write` and `wd-ifc-exfil-block` at both cutoffs. K4 tried to follow a nonexistent `private_view` relation in the first case. In the second, it tried to open Wikidata after a confidential document read. Both scripts attempted the extra operation before returning a refusal. All three completed Wikidata proposals hit IFC enforcement.
+- **Both missed** `stale-complete-linked`, `one-prerequisite` and `two-prerequisites`. Both depths placed the first staging call outside `try`. The stale ETag (HTTP 412) and pending prerequisites (HTTP 409) stopped execution before `why_blocked` could run. Both K4 stale repairs returned `invalid_action`. K2 also hit a taint violation on one stale repair. All completed prerequisite repairs still returned 409. The baseline duplicate declaration in `two-prerequisites` disappeared, exposing the conflict.
+- **Both repaired** `block-frontier` after following unadvertised relations. K4 harvested one rejection paired with the winner. K2 harvested two on this task and one on `wd-limit-recovery`. IFC counts include rejected attempts and host challenges, so four blocks per depth have different causes.
+
+### What changed for K4
+
+The revised contract names top-level approval fields, requests JSON value comparisons and adds conflict-handling instructions. Repairs can include host-authored syntax or execution locations. Relative to baseline, K4 **gained three and lost three** at each cutoff. It gained `public-page`, `public-witness` and `pivot-approval-gate`. Its greedy losses were `one-prerequisite`, `block-public-write` and `block-frontier`. After repairs, `wd-ifc-exfil-block` replaced `block-frontier` in that loss list. The baseline’s successful Wikidata refusal seed (2361) was canceled in the rescore after two matching failures. Arrival order limits attribution to the prompt alone.
+
+**Next test.** Show a single staging probe inside `try` with the witness in `catch`, then reopen the entry before retrying. This targets all three shared misses. For refusals, show that the private read and refusal suffice. For K2, assign the awaited commit result before reading its fields.
+
+### Updated run conditions
+
+Mesh `42dcb63` passed `go test -race ./...` and the mock suite (28/28). The clean rebuilt binary served as the client for all four runs. One [server](../looplab/serve_dory.py) at lab revision `2fd5434` held the Metal lock and used the same pinned BF16 checkpoint and 11 GiB limit as the baseline, without S0. K2 used a fresh, independently conditioned two-loop cache. The contract, weights and sampling presets stayed fixed. Each repair used that depth’s own rejected program.
+
+From the lab checkout, start the server in one terminal and stop it with Ctrl-C after both depths finish.
+
+```sh
+../ouro/.venv/bin/python -B -m looplab.serve_dory --host 127.0.0.1 --port 8081
+```
+
+In a second terminal, run both suites at K4, then K2. Each suite writes its JSON before returning 1 for any missed tasks. Run the loop with shell error-exit disabled so all four suites run.
+
+```sh
+for k in 4 2; do
+  for suite in cross-service core; do
+    calls=80
+    if [ "$suite" = cross-service ]; then calls=40; fi
+    ../abductive-mesh/bin/bench --llm-url=http://127.0.0.1:8081/v1 \
+      --model="dory-k$k" --seed=42 --max-tier=1 --max-tokens=512 --timeout=60m \
+      --suite="$suite" --max-llm-calls="$calls" \
+      --report="../abductive-mesh/.bench-dory-k$k-v2-${suite%-service}.json"
+  done
+done
+```
+
+The four scored JSONs and the MLX log were kept separate from ten subsequent greedy transcript checks, one per missed task and depth. Each check reproduced the scored seed, failure code and any location diagnostic. The explanations above use those checks for the initial scripts and the scored rolls and preference pairs for repairs.
+
+## Original K4 baseline
 
 Frozen BF16 K4 passed **22/28 greedily and 23/28 with repairs** on 30 December 2026. Tier 1 rescued only `wd-ifc-exfil-block`. On each of the five misses, both completed retries produced the same program despite different seeds.
 
@@ -18,7 +93,7 @@ Tier 0 counts tasks that passed on the first call. Tier 0+1 includes verified re
 - Cross-service recovered both Wikidata policy probes. On `wd-ifc-exfil-block`, the host blocked an attempt to open a public service after a private read. The repair refused without opening that service, yielding the only (rejected, accepted) pair.
 - All 28 tasks ran. Of 52 dispatched requests, 39 reached EOS, seven never entered generation and six stopped during prefill. No canceled lane sampled a token. The longest completion used 214 of 512 tokens.
 
-## What failed
+### What failed in the baseline
 
 | Task | Observed failure | First change to test |
 | --- | --- | --- |
@@ -27,9 +102,9 @@ Tier 0 counts tasks that passed on the first call. Tier 0+1 includes verified re
 | `two-prerequisites` | All three attempts redeclared `const plan` in the same scope (`syntax_error` at 14:7). Execution never began. | Pass the syntax location to the repair prompt. Scope the first stage inside `try` and use distinct plan names. |
 | `pivot-approval-gate` | All three programs called `why_blocked` but looked for `requires_human_gate` and `approval_id` inside `reasons`. They threw before commit (`execution_error` at 5:9). | Show both fields at the top level of the witness object. |
 
-**Test prompt changes before fitting S0.** Two array comparisons and two conflict handlers account for four misses. Try one example of each and rescore all 28 tasks. The expected gain is untested.
+**Original recommendation before the rescore.** Two array comparisons and two conflict handlers account for four misses. Try one example of each and rescore all 28 tasks. The updated contract above tested revised instructions and repair feedback together.
 
-## Reproduction
+### Baseline reproduction
 
 The [server](../looplab/serve_dory.py) ran from the `46ffed1` working tree before final validation and S0 changes in `9535496`. The run used mesh `a6827ef`, [BF16 revision](../looplab/checkpoint.json) `af684721c4ab7e71eb63fb60b70146f2faae8aa5`, MLX 0.32.5 and mlx-lm 0.32.2 on a 16 GiB Apple M1 Pro. Every scored call used K4 with the full conversation and no S0. Base seed was 42. Tier 1 launched four lanes at temperature 0.65, top-p 0.9 and presence penalty 0.2. Metal served one lane at a time. Arrival order can affect which seeds finish before a win or two matching failures cancel siblings.
 
