@@ -1,10 +1,10 @@
 """Compare checkpointed BF16 updates on one GPU, one backward pass at a time."""
 
 import argparse
-from contextlib import nullcontext
 import json
-from pathlib import Path
 import time
+from contextlib import nullcontext
+from pathlib import Path
 
 import torch
 
@@ -26,15 +26,17 @@ def identical(label, a, b):
         raise ValueError(f"{label} differs in bits ({n} unequal, max error {err:g})")
 
 
-def step(model, update, optimizer, row, fast):
+def step(model, update, optimizer, row, fast, *, bos=False):
     optimizer.zero_grad(set_to_none=True)
     torch.cuda.synchronize()
     start = time.perf_counter()
     with fused(model) if fast else nullcontext():
-        update.reset()
-        logits = model(row[:, :-1], intervention=update, checkpoint=True)
+        update.reset(bos=bos)
+        logits = model(train.inputs(row, bos), intervention=update, checkpoint=True)
         loss = torch.nn.functional.cross_entropy(
-            logits.float().flatten(0, 1), row[:, 1:].reshape(-1), reduction="none"
+            logits[:, int(bos):].float().flatten(0, 1),
+            row[:, 1:].reshape(-1),
+            reduction="none",
         ).mean()
         balance = update.balance()
         (loss + 0.01 * balance).backward()
@@ -43,10 +45,11 @@ def step(model, update, optimizer, row, fast):
         )
         if not torch.isfinite(loss + balance) or norm.item() <= 0:
             raise ValueError("Nonfinite objective or invalid gradient")
+        stats = update.stats()
         optimizer.step()
         torch.cuda.synchronize()
     elapsed = time.perf_counter() - start
-    return logits.detach(), loss.item(), balance.item(), norm.item(), update.stats(), elapsed
+    return logits.detach(), loss.item(), balance.item(), norm.item(), stats, elapsed
 
 
 def compare_saved(reference, candidate):
@@ -61,6 +64,8 @@ def compare_saved(reference, candidate):
         hw = s.pop("hardware")
         for field in ("peak_bytes", "seconds", "targets_per_second"):
             s.pop(field)
+        # Older fits predate the separate rate for unmasked training targets.
+        s.pop("supervised_targets_per_second", None)
         for record in s["trace"]:
             record.pop("seconds")
         return item, hw
@@ -93,7 +98,7 @@ def compare_saved(reference, candidate):
     print(f"Exact fit and optimizer match for {candidate.name}", flush=True)
 
 
-def compare(model, mode, train_rows, valid):
+def compare(model, mode, train_rows, valid, *, bos=False):
     def arm():
         update = Update(mode, model.width, model.hidden, seed=421).cuda()
         opt = torch.optim.AdamW(
@@ -103,12 +108,12 @@ def compare(model, mode, train_rows, valid):
         return update, opt
 
     ref, fast = arm(), arm()
-    train.parity(model, ref[0], train_rows[:1])
+    train.parity(model, ref[0], train_rows[:1], bos=bos)
     with fused(model):
-        train.parity(model, fast[0], train_rows[:1])
+        train.parity(model, fast[0], train_rows[:1], bos=bos)
     for i, row in enumerate(train_rows.split(1), 1):
-        a = step(model, *ref, row, False)
-        b = step(model, *fast, row, True)
+        a = step(model, *ref, row, False, bos=bos)
+        b = step(model, *fast, row, True, bos=bos)
         identical("logits", a[0], b[0])
         if a[1:5] != b[1:5]:
             raise ValueError(f"{mode} step {i}: loss, balance, gradient norm or routes changed")
@@ -119,14 +124,14 @@ def compare(model, mode, train_rows, valid):
             identical(name, x, y)
             for key in ("exp_avg", "exp_avg_sq"):
                 identical(name + "." + key, ref[1].state[x][key], fast[1].state[y][key])
-        print(json.dumps(dict(
-            mode=mode, step=i, reference_s=a[-1], fused_s=b[-1],
-            loss=a[1], balance=a[2], norm=a[3], exact=True,
-        )), flush=True)
+        print(json.dumps({
+            "mode": mode, "step": i, "reference_s": a[-1], "fused_s": b[-1],
+            "loss": a[1], "balance": a[2], "norm": a[3], "exact": True,
+        }), flush=True)
         del a, b
-    ref_valid = train.validate(model, ref[0], valid, 1, "cuda")
+    ref_valid = train.validate(model, ref[0], valid, 1, "cuda", bos=bos)
     with fused(model):
-        fast_valid = train.validate(model, fast[0], valid, 1, "cuda")
+        fast_valid = train.validate(model, fast[0], valid, 1, "cuda", bos=bos)
     if ref_valid != fast_valid:
         raise ValueError(f"{mode}: validation scores changed")
     print(f"{mode}: exact validation on {len(valid)} rows", flush=True)
@@ -137,6 +142,7 @@ def main():
     parser.add_argument("--model", type=Path, default=DEFAULT)
     parser.add_argument("--data", type=Path, default=Path("data/curve-v1"))
     parser.add_argument("--steps", type=train.positive, default=3)
+    parser.add_argument("--bos", action="store_true", help="Prepend BOS for live parity checks")
     parser.add_argument("--saved", nargs=2, type=Path, metavar=("REFERENCE", "FUSED"))
     modes = ("static", "separate", "pool", "shared")
     parser.add_argument("--modes", nargs="+", choices=modes, default=modes)
@@ -151,7 +157,7 @@ def main():
     verify(args.model)
     model = Dory.from_folder(args.model, "cuda")
     for mode in args.modes:
-        compare(model, mode, rows[:args.steps].cuda(), valid)
+        compare(model, mode, rows[:args.steps].cuda(), valid, bos=args.bos)
 
 
 if __name__ == "__main__":

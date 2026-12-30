@@ -1,7 +1,7 @@
 """Optional first-order CUDA GDP for batch-one Dory training windows."""
 
 from contextlib import contextmanager
-from functools import lru_cache
+from functools import cache
 from pathlib import Path
 
 import torch
@@ -11,7 +11,7 @@ from torch.nn import functional as F
 from .backbone import _GDP, _rms
 
 
-@lru_cache(maxsize=None)
+@cache
 def _compile(device, name):
     with torch.cuda.device(device):
         return torch.cuda._compile_kernel(
@@ -79,11 +79,12 @@ def recurrence(q, k, v, decay, beta):
     inputs = (q, k, v, decay, beta)
     shapes = ((1, t, h, 64), (1, t, 3, h, 64), (1, t, 3, h, 32),
               (1, t, h), (1, t, 3, h, 1))
-    if not (1 <= t <= 64 and 1 <= h <= 96) or any(
+    # A 64-target window can have one additional, unscored BOS input.
+    if not (1 <= t <= 65 and 1 <= h <= 96) or any(
         x.shape != shape or x.device != q.device or x.dtype != torch.float32
         or x.layout != torch.strided for x, shape in zip(inputs, shapes, strict=True)
     ):
-        raise ValueError("Expected batch-one FP32 Dory GDP inputs for at most 64 tokens")
+        raise ValueError("Expected batch-one FP32 Dory GDP inputs for at most 65 tokens")
     save = torch.is_grad_enabled() and any(x.requires_grad for x in inputs)
     return _Recurrence.apply(*(x.resolve_neg().contiguous() for x in inputs), save)
 

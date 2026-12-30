@@ -74,6 +74,12 @@ python -m looplab.train --mode static --data data/pilot --steps 3 --valid-window
 
 Use `python -m looplab.fetch --check` to verify local files offline. A nondefault checkpoint folder can be specified with `--out` when fetching and `--model` when using it. CUDA is the real-model default. Pass `--device cpu` explicitly for very slow CPU diagnostics. The probe compares last-token scores with MLX at one and four passes. Training requires **bitwise equality** to the native PyTorch logits at zero update and finite nonzero gradient norm.
 
+### Optional fused CUDA checks
+
+For the [batch-one GDP trainer](reports/RTX.md#gdp-validation-on-the-rtx), run `python -m looplab.check_gdp --steps 3 --bos` before a BOS experiment. Use the same `--bos` setting in `looplab.train` and `looplab.train_gdp`. Prepending BOS increases the input length to 65. Each window still scores 64 next-token targets and excludes BOS from router load statistics.
+
+Compare saved fits with `python -m looplab.check_gdp --saved REFERENCE FUSED`. This checks each checkpoint against its own summary before excluding timing, throughput and peak memory from the cross-run comparison. The fused trainer records its source hashes. Use fresh output directories after changing the backend, or use the original revision to resume or compare older fused runs.
+
 ## Compare three fits
 
 After checking time and VRAM, run serially. With batch one, 32 steps use all 2,048 training targets. All 20 validation rows are scored at the beginning and end.

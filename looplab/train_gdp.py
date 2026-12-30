@@ -1,7 +1,7 @@
 """Opt-in fused GPU trainer. Keep the hashed reference trainer unchanged."""
 
-from contextlib import ExitStack
 import json
+from contextlib import ExitStack
 from pathlib import Path
 
 import torch
@@ -61,7 +61,7 @@ def main(argv=None):
             @torch.no_grad()
             def from_folder(folder, device):
                 model = Dory.from_folder(folder, device)
-                ids = rows[:1, :-1].to(device)
+                ids = train.inputs(rows[:1], args.bos).to(device)
                 baseline = model(ids)
                 stack.enter_context(fused(model))
                 actual = model(ids)

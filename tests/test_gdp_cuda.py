@@ -1,18 +1,22 @@
 """Offline parity checks for the optional batch-one CUDA GDP kernels."""
 
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import torch
+from torch._subclasses.fake_tensor import FakeTensorMode
 from torch.utils.checkpoint import checkpoint
 
-from looplab.backbone import _GDP, _Shape
+from looplab import check_gdp, train
+from looplab.backbone import _GDP, Dory, _Shape
 from looplab.gdp_cuda import fused, recurrence
 from looplab.train import parse
 from looplab.train_gdp import backend, check_args
+from looplab.updates import Update
 
 
 def reference(q, k, v, decay, beta):
@@ -38,6 +42,84 @@ def small_mixer():
 
 
 class GDPGuards(unittest.TestCase):
+    def test_saved_fit_ignores_only_throughput_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ref, fast = Path(tmp) / "ref", Path(tmp) / "fast"
+            ref.mkdir()
+            fast.mkdir()
+            hw = {"name": "fixture", "torch": "test", "cuda_build": "test"}
+            summary = {
+                "hardware": hw, "peak_bytes": 10, "seconds": 2.0, "targets_per_second": 32.0,
+                "supervised_targets": 60, "supervised_targets_per_second": 30.0,
+                "trace": [{"seconds": 2.0, "nll": 2.5}],
+            }
+            state = {"summary": summary, "update": {"weight": torch.ones(1)}}
+            train.persist(ref, state)
+            hw["gdp_cuda"] = backend()
+            summary.update(
+                seconds=1.0, targets_per_second=64.0, supervised_targets_per_second=60.0,
+                trace=[{"seconds": 1.0, "nll": 2.5}],
+            )
+            train.persist(fast, state)
+            check_gdp.compare_saved(ref, fast)
+
+            # An older summary may lack this optional timing field.
+            del summary["supervised_targets_per_second"]
+            # The JSON and checkpoint must still agree within each run.
+            (fast / "summary.json").write_text(json.dumps(summary))
+            with self.assertRaisesRegex(ValueError, "saved state and summary disagree"):
+                check_gdp.compare_saved(ref, fast)
+            train.persist(fast, state)
+            check_gdp.compare_saved(ref, fast)
+            for key, value in (
+                ("supervised_targets", 59),
+                ("trace", [{"seconds": 1.0, "nll": 2.4}]),
+            ):
+                with self.subTest(field=key), patch.dict(summary, {key: value}):
+                    train.persist(fast, state)
+                    with self.assertRaisesRegex(ValueError, key):
+                        check_gdp.compare_saved(ref, fast)
+            state["update"]["weight"].zero_()
+            train.persist(fast, state)
+            with self.assertRaisesRegex(ValueError, "weight differs in bits"):
+                check_gdp.compare_saved(ref, fast)
+
+    def test_bos_window_dispatch_limit(self):
+        # Exercise the actual shape guard and launch arguments without a GPU.
+        with FakeTensorMode(), patch("looplab.gdp_cuda._launch") as launch:
+            for t in (64, 65, 66):
+                tensors = [torch.empty(*s, device="cuda") for s in (
+                    (1, t, 4, 64), (1, t, 3, 4, 64), (1, t, 3, 4, 32),
+                    (1, t, 4), (1, t, 3, 4, 1),
+                )]
+                with self.subTest(length=t):
+                    if t == 66:
+                        with self.assertRaisesRegex(ValueError, "65"):
+                            recurrence(*tensors)
+                    else:
+                        self.assertEqual(recurrence(*tensors).shape, (1, t, 4, 32))
+                        self.assertEqual(launch.call_args.args[-2], t)
+            self.assertEqual(launch.call_count, 2)
+
+    def test_bos_parity_step_preserves_targets_and_router_counts(self):
+        self.addCleanup(torch.set_num_threads, torch.get_num_threads())
+        torch.set_num_threads(1)
+        model = Dory.tiny()
+        row = torch.arange(2, 67).unsqueeze(0)
+        update = Update("shared", model.width, model.hidden)
+        optimizer = torch.optim.AdamW(update.parameters(), lr=1e-4)
+        with patch("torch.cuda.synchronize"):
+            logits, loss, _, _, routes, _ = check_gdp.step(
+                model, update, optimizer, row, fast=False, bos=True
+            )
+        self.assertEqual(logits.size(1), 65)
+        expected = torch.nn.functional.cross_entropy(
+            logits[0, 1:], row[0, 1:], reduction="none"
+        ).mean()
+        self.assertEqual(loss, expected.item())
+        self.assertTrue(routes)
+        self.assertTrue(all(sum(r["counts"]) == 2 * 64 for r in routes))
+
     def test_run_guards(self):
         with tempfile.TemporaryDirectory() as tmp:
             args = parse([
@@ -127,7 +209,7 @@ class GDPCudaTest(unittest.TestCase):
             return torch.randn(*shape, device="cuda", generator=rng)
 
         # Revisit a shape with new data to catch stale outputs or state.
-        for t, h in ((1, 4), (7, 4), (7, 4), (8, 96), (64, 96)):
+        for t, h in ((1, 4), (7, 4), (7, 4), (8, 96), (64, 96), (65, 96)):
             with self.subTest(length=t, heads=h):
                 inputs = (
                     rand(1, t, h, 64) / 64,
