@@ -1,5 +1,7 @@
 # Handoff to the laptop session
 
+**Review 02 is available on `mac/curve-v1`.** The [full external note](reports/EXTERNAL-REVIEW-02.md) includes literature pointers and comments on `looplab/backbone.py` and `looplab/updates.py`. Our [follow-up](reports/RESPONSE-02.md) checks the ridge and parameter claims and separates proposed experiments from completed work. Read both from the remote branch without interrupting an active performance run.
+
 The research question is whether four passes of Dory benefit from token routing compared with static updates, and if they prevent losses on questions that fewer passes answer correctly. Read [the Mac measurements](reports/MAC.md) and [the decision criteria](reports/PLAN.md) before interpreting new scores.
 
 ## First session

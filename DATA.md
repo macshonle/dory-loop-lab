@@ -1,5 +1,7 @@
 # Dory next-token data
 
+For the heterogeneous comparison, [build mix-v1](reports/MIX.md) after preparing the [pinned curve-v1 stream](reports/RTX.md). The two streams share the 65-token window format. Use all 512 validation windows on mix-v1 to obtain 128 per field.
+
 Prepare each stream once and share the exact same arrays across all arms and training seeds. Run the commands from the repository root after obtaining the checkpoint. Only its `tokenizer.json` is needed here. The [checkpoint manifest](looplab/checkpoint.json) pins the tokenizer shared by the BF16 and 6-bit Mac runs.
 
 ## Reproduce the Mac pilot
@@ -19,13 +21,15 @@ Every row starts at the document opening. Use this tiny pilot to check the imple
 
 ## Build a nested learning curve
 
+For the [proposed 64k comparison](reports/PROTOCOL.md#1-does-routing-help-beyond-the-first-few-tokens), use the [verified curve-v1 recipe](reports/BOUNDARY.md#build-the-development-stream) and `data/curve-v1`. It adds overlap checks and pins the resulting sample. The general builder below produces a different stream. Keep the same inputs when extending earlier fits.
+
 For local data, use UTF-8 JSON Lines with one document per line. Each object needs a string field `text` and may include a string `url`. Repeat `--jsonl` for multiple files, in the desired order. Pre-mix local sources before the run. The sampler reads them sequentially.
 
 ```sh
 python -m looplab.data build --model checkpoints/dory --out data/curve --jsonl data/documents.jsonl --exclude data/benchmarks.jsonl --length 64 --train-targets 1000000 --valid-targets 8192 --seed 71
 ```
 
-For an optional public stream, install the extra dependency and use `--fineweb` in place of the local input files. The command below uses the 384-question [QA exclusions](QA.md). Repeat `--exclude` with any other held-out tasks. This is a candidate development stream. The pinned metadata identified 14 shards during the Mac checks. The streaming reader was tested with mocked records. No large training shards were downloaded.
+For an optional public stream, install the extra dependency and use `--fineweb` in place of the local input files. The command below uses the 384-question [QA exclusions](QA.md). Repeat `--exclude` with any other held-out tasks. This is a candidate development stream. The pinned metadata identified 14 shards during the Mac checks. The initial test of this general builder used mocked records. The separate curve-v1 check streamed real records.
 
 ```sh
 python -m pip install "datasets>=3"

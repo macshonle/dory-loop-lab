@@ -1,0 +1,6 @@
+# Data-only environment tested on CPython 3.11. No PyTorch or CUDA required.
+datasets==4.4.2
+huggingface-hub==0.36.2
+numpy==2.1.2
+pyarrow==21.0.0
+tokenizers==0.21.4

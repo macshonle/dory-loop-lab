@@ -27,9 +27,25 @@ cache/
 *.arrow
 *.csv
 *.log
+# LaTeX state, intermediate formats and local manuscript builds
+*.aux
+*.out
+*.bbl
+*.blg
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.xdv
+*.toc
+/papers/*/main.pdf
 *.pem
 *.key
 *.zip
 *.tar*
 *.json
 !looplab/checkpoint.json
+node_modules/
+!looplab/ptc/package.json
+!looplab/ptc/package-lock.json
+*.sqlite*
+*.db
