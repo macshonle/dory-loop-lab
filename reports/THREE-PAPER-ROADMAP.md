@@ -9,7 +9,7 @@ Supersedes `TWO-PAPER-ROADMAP.md`. Following two external peer reviews of the fi
 
 ## Paper A · Auditing Programmatic Tool Calls and Looped Depth in Small Language Models
 
-**Status:** Core panels (`A1`, `A2`, `A4`, `A5`) complete on `mac/curve-v1` (`ecf47a5`); **Sprint 07** (`MAC-SPRINT-07.md`) actively running lifted token budgets (`1,024` / `8,192`), full `K=1..4` curve, and conditioning ablations.
+**Status:** **Complete & verified** (`d0c0b27`, consolidated into `main` at `46ffed1` and `mac/papers` at `00feb5b`: 16 pages, 4 vector figures, zero warnings, 949 numerical literals, 63 exact paired tests). Central claim narrowed to **depth-dependent executable tool use under incomplete demonstrations** (worked owner example lifts both K2 & K4 to `40/40`; `B2` collapses `320/320`; `A4` K4 greedy `13/40`, sampled thinking `14/40`, `pass@4` `18/40` vs. resolved Qwen `4/40` at 8,192, $p = 0.00635$, and `6/40` at 32,768, $p = 0.02148$).
 
 **Core thesis.** Standard execution-graded tool benchmarks conflate evidence obedience, syntax, truncation, and shortcut-prone answers with grounded programmatic tool use. Across frozen 4B hybrid models (`Dory 2.0 4B` and single-pass `Qwen3.5-4B`), both follow supplied evidence near-perfectly (`84/84`) yet suffer a severe autonomous-retrieval cliff; symbolic offloading to an embedded Datalog engine is strongly task- and model-dependent once matched against extended reasoning; and within Dory, deeper looping (`K=1..4`) and verifier-guided `pass@4` expose substantial latent headroom—while mechanistic ablations test how much of the depth lift comes from iterative computation versus budget-conditioned adapters.
 
@@ -32,7 +32,7 @@ Supersedes `TWO-PAPER-ROADMAP.md`. Following two external peer reviews of the fi
 
 ## Paper B · Complementary State-and-Weight Adaptation (`S0 + D`) in Looped Hybrid Models
 
-**Status:** Phase 1 (`RAZER-UPDATE-03.md`) and Phase 2 PTC SFT (`RAZER-UPDATE-04.md`) complete; `B1` complete and `B2`–`B3` + confirmatory PTC evals actively running on Razer (`razer/paper-b-controls`, `RAZER-UPDATE-05.md`).
+**Status:** Base manuscript compiled (`papers/paper-b`, 18 pages sharing `papers/refs.bib`). Follow-on **Pilot 1 Stage A (`00d1455`, 114 fits)** and **Stage B1 Context $\to$ State KL (`07256c1`)** are complete: Stage A showed `O` (`S_offset`) underperforms under hard CE (`0/40` joins with `D`) and Dory `K1` gets `0/40` joins across all arms; Stage B1 showed **`O KL 3e-6`** reaches **`37/40` joins (`+29/-0` vs. Frozen)**, **`54/172` PTC**, and **`-0.00458` BOS drift** (vs. `S0_snapshot` `27/40`, `S0 KL` `18/40` / `68` PTC, `S0 CE` `31/40` / `+0.34388` BOS). **Stage B2 (`O KL 3e-6 -> D` consolidation)** is active on the Razer.
 
 **Core thesis.** In a looped hybrid recurrent-attention model (Dory 2.0 4B), optimizing initial recurrent states (`S0`, `2.16M` params, zero extra inference FLOPs) and per-token rank-8 LoRA (`D`, `11.80M` params) acts on **complementary** surfaces: `S0` excels on math/code trajectory steering and preserves pointer retention, while `D` excels on prose/tool-use and later positions. Their joint combination (`S0 + D`, `13.96M` = `0.35%` extra params) outperforms every standalone, MoE-routed, and starting-state baseline—including after per-arm LR tuning—while `Search-R1`-masked PTC SFT exposes a sharp boundary between near-zero validation loss / `80/80` logic mastery and held-out workflow generalization.
 
@@ -54,13 +54,14 @@ Supersedes `TWO-PAPER-ROADMAP.md`. Following two external peer reviews of the fi
 
 ## Paper C · Abductive Hypermedia Interfaces, Server-Managed State, and Root-Set Context Compaction
 
-**Status:** Opening interface results (`A3` / `HATEOAS-CONFIRMATORY.md` and `Qwen3.5-4B` reversal) complete; long-horizon benchmarks and compaction experiments planned next.
+**Status:** Opening interface results (`A3`) and **v0.1 Go/`tsnet` + Mangle + Psychoscript mesh (`abductive-mesh` `42dcb63` + `serve_dory.py` `4c93218`)** are live; harder unhinted / multi-turn `keep_refs` compaction (`C1`) and Qwen3.5-4B cross-model verification are next.
 
 **Core thesis.** For long-duration agentic tasks in small local models, how external **state servers** (project, file, task-list, and calendar servers) structure tool affordances, explain blocked preconditions via **logic-programmed abduction**, and compact conversation history via **root-set reference preservation** (`exec.compact_view({ keep_refs })`) matters as much as raw model scale—yet interface design interacts sharply with model priors.
 
 ### Opening Results Already in Hand
 - **Dory K4 (`HATEOAS-CONFIRMATORY.md`, pre-hashed `n=60`/arm):** `Flat 15/60` (`69,797` tokens) → `Page without hints 29/60` (`52,700` tokens, $p = 0.00661$) → **`Page with index 57/60`** (`37,012` tokens, $p = 3.08 \times 10^{-11}$ vs. Flat, $p = 7.66 \times 10^{-7}$ vs. unhinted).
 - **Model × Interface Interaction (`EXTERNAL-QWEN35-4B.md`):** On `Qwen3.5-4B`, the ranking **reversed** (`Flat 29/60` > `Indexed Page 8/60` > `Unhinted Page 0/60`, $p = 0.000753$), and **neither model ever called `whyBlocked` autonomously** (`0` calls across all frozen and adapted runs).
+- **Live `abductive-mesh` v0.1 (`AIM3-DORY-K4-BENCH.md`, `4c93218`):** Frozen BF16 Dory **K4 and K2 both scored 23/28 (82.1%)** (`8.803` / `8.526 GiB` peak MLX, 8 `/whyBlocked` recoveries, 2 idempotent replays, IFC blocks verified; K2 ran 40.3% faster at `450.0 s` vs `753.5 s`), and batched $B=4$ K4 reached **8/8** on `cross-service`. Lockstep $B=4$ exposed a length-bias cancellation hazard under `counts[sig] >= 2` (canceling longer valid repairs), motivating both a higher collapse threshold and a harder unhinted `keep_refs` benchmark off the 82% ceiling.
 
 ### Planned Core Experiments (C1–C3)
 

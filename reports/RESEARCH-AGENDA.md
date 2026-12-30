@@ -19,14 +19,15 @@ Small hybrid recurrent-attention language models (4B-class backbones combining l
 
 Our preliminary experiments across Dory 2.0 4B (Apple Silicon MLX + RTX 4090 CUDA) and Qwen3.5-4B (RTX 4090 CUDA) established both strong positive signals and critical methodological hazards that directly motivate Aims 1–3:
 
-- **Depth–modality dissociation & interface sensitivity (Aim 1 preliminary):**
-  - On dependency graphs (`A2`), increasing Dory's loop depth from `K1 -> K2` lifted written joins from `6 -> 36/40` while program joins remained `0/40`; increasing `K2 -> K4` left writing flat (`36 -> 37`) while lifting program joins from `0 -> 11/40`.
-  - Auditing traces revealed that `10/11` `K2` misses stemmed from passing an array into `run_rules` under an underspecified tool description, while on `A3` flat tools `K2` outperformed `K4` after one retry (`26` vs `15/60`, $p = 0.0433$) whereas `K4` dominated indexed hypermedia pages (`57` vs `24/60`).
-  - On `A4`, direct/sampled execution (`K4 pass@4`: `18/40`; `Qwen pass@4`: `10/40`, `Qwen greedy`: `9/40`) outperformed serial thinking (`K4`: `13/40`; `Qwen` official general preset up to `32,768` tokens: `6/40`), though asymmetric decoding/effort settings and oracle access require matched follow-up controls.
-- **Adaptation-surface asymmetry, decay, and rate sensitivity (Aim 2 preliminary):**
+- **Depth–modality dissociation & interface sensitivity (Aim 1 complete — Paper A `d0c0b27` / `main` `46ffed1`):**
+  - On dependency graphs (`A2`), increasing Dory's loop depth from `K1 -> K2` lifted written joins from `6 -> 36/40` while program joins remained `0/40`; increasing `K2 -> K4` left writing flat (`36 -> 37`) while lifting program joins from `0 -> 11/40`. Auditing confirmed `10/11` `K4` gains were already right in `K2` writing, and adding a single owner-join worked example lifted **both `K2` and `K4` to `40/40`** (confirming the narrowed claim: *depth-dependent executable tool use under incomplete demonstrations*). Budget intervention `B2` (4 visits at `1/2` budget) collapsed `320/320` to token `38061`.
+  - On `A3` flat tools, `K2` outperformed `K4` after one retry (`26` vs `15/60`, $p = 0.0433$) whereas `K4` dominated indexed hypermedia pages (`57` vs `24/60`).
+  - On `A4` (audited, exact Qwen overlap resolved), Dory `K4` scored `13/40` greedy, `14/40` sampled thinking (`T=1.0, top_p=0.95`, 8,192 cap, `79,423` tokens, `9,648.89 s`), and `18/40` `pass@4` (`1,529.11 s`), beating Qwen3.5-4B thinking at both matched `8,192` (`4/40`; K4/Qwen `11/1`, item $p = 0.00635$, cluster `6/0` $p = 0.03125$, template `2/0` $p = 0.5$) and `32,768` (`6/40`; `9/1`, item $p = 0.02148$).
+- **Adaptation-surface asymmetry, decay, and Context $\to$ State KL (Aim 2 Stage A `00d1455` & Stage B1 `07256c1`):**
   - *Decay horizon (`S0-DECAY.md`):* On Dory's 512-token panel, `S0` lost ~two-thirds of its advantage over `D` in the first 128 tokens (`-0.06703 -> -0.02269` nats) and plateaued through 512 (`-0.02203` nats).
-  - *Boundary & rate sensitivity (`B5` / `B5.4` / `RAZER-UPDATE-08`):* On Qwen3.5-4B, removing an artificial EOT boundary dropped frozen NLL by `0.73` nats; `S0`'s interior text optimum (`1e-5`) sat `30×` below `D`'s (`3e-4`). At `1e-4`, `S0` caused `+1.61`-nat text drift; at `3e-6`, `S0` was starved (`18/172` PTC, `54/31` `LOGIC-V2`); at `1e-5`, Qwen `Joint` replicated Dory's `LOGIC-V2` complementarity (`74/80` and `78/80` vs `S0 65`, `D 50`, `Frozen 63`), whereas late-band text complementarity (`257–512`) still did **not** replicate on bare Qwen (`Joint - D = -0.00052` nats, CI spanning zero, vs Dory `-0.01090`).
-  - *Hidden failure modes & representation boundaries:* Aggregate loss concealed single-mode bugs (`D-421` retrieved all 40 joins correctly but failed `35/40` on `.equals()`; low-rate Qwen `Joint 421` missed one space before `?value` on `54/84` store trials). Evolutionary and policy-gradient `S0` search (`s0-evo`) showed `S0` cannot enforce hard lexical constraints alone (triggering specification-gaming loopholes such as language-switching to Chinese on lipograms), motivating continuous behavioral priors instead.
+  - *Stage A hard-label CE (`00d1455`, 114 fits):* Standalone `S_offset` (`O`) trailed `S0` on Dory K4 joins (`21/13/24` vs `31/40`), showed no clear win at 1,024 tokens, collapsed to **`0/40` joins** when paired with `D` (`OD421`/`OD422`, all 40 calling `.equals()`), and on Qwen3.5-4B degraded Logic (`63 -> 48`, $p = 0.01353$) and pointer margin (`-5.34`) at `3e-6`. Meanwhile **`S0 + D` (`J421`)** led (`85` PTC, `79` Logic, `39` Join), and **Dory `K1` scored `0/40` joins across every arm**, proving looped depth ($K > 1$) is load-bearing for adaptation as well as frozen inference.
+  - *Stage B1 Context $\to$ State KL (`07256c1`):* Zero-training **`S0_snapshot`** (`8.25 MiB`, 327-tok prefix, 0 steps) recovered `27/40` joins (`+21/-2` vs Frozen `8/40`, `+0.02564` BOS). Under top-64 raw-logit KL, **`O KL 3e-6`** jumped to **`37/40` joins** (`92.5%` of teacher, `+29/-0` vs Frozen, item $p = 3.73 \times 10^{-9}$; `+19/-0` vs `S0 KL`, $p = 3.81 \times 10^{-6}$), **`54/172` PTC** (`4/40` Held), and **strictly negative drift (`-0.00426` bare / `-0.00458` BOS)**—passing the `+0.05` retention gate that every Stage A CE arm failed. `S0 KL 1e-4` reached `68/172` PTC (`+0.00818` BOS, 42× lower than `S0 CE`) with `18/40` joins; `SO KL` dropped to `9/40`.
+  - *Hidden failure modes & representation boundaries:* Aggregate loss concealed single-mode bugs (`D-421` failed `35/40` on `.equals()`; low-rate Qwen `Joint 421` missed one space before `?value` on `54/84` store trials). Evolutionary and policy-gradient `S0` search (`s0-evo`) showed `S0` cannot enforce hard lexical constraints alone, motivating continuous behavioral priors instead.
 
 ---
 
@@ -53,31 +54,30 @@ Our preliminary experiments across Dory 2.0 4B (Apple Silicon MLX + RTX 4090 CUD
   1. **Pilot 1 — `S0` vs. `S_offset` vs. `D` (and `S0 + S_offset`):** Head-to-head on Dory 2.0 4B (`K4` and `K1`) and Qwen3.5-4B across short (`5–64`) and extended (`257–2,048`) horizons, `LOGIC-V2`, `PTC`, and pointer retention (see `reports/PILOT-STATE-OFFSET.md`).
   2. **Context Distillation (Long Prefix $\to$ `S0` / `S_offset`):** Compress 1,000–2,000-token tool/rule prefixes into `S0` and `S_offset` via top-$k$ raw-logit KL/JSD, benchmarked against the zero-training `S0_snapshot` analytical baseline (isolating how much missing attention KV optimization can recover).
   3. **State-to-Weight Consolidation (`S0` / `S_offset` $\to$ `D`):** Drain a strong state adapter into `D` (with `S0 = 0`) via raw-logit self-distillation (off-policy KL and on-policy GKD), testing whether consolidation preserves `S0`'s low-forgetting / `.equals()`-free behavior, outlasts `S0` at long horizons, and permits sequential skill stacking (`D_A + S0_B`).
-- **Primary Hypotheses (H2a–H2c):**
-  - *(H2a)* `S_offset` eliminates `S0`'s `1–128` decay drop and widens Qwen3.5-4B's safe LR basin relative to `S0`.
-  - *(H2b)* Raw-logit context distillation into `S_offset` retains >90% of prefixed teacher execution accuracy at zero prefix-token cost, outperforming both `S0_snapshot` and hard-target SFT.
-  - *(H2c)* Raw-logit state-to-weight consolidation (`S0 -> D`) reduces pointer/text forgetting and single-mode syntax collapse relative to direct SFT on `D`.
+- **Primary Hypotheses (H2a–H2c, updated 2026-12-30):**
+  - *(H2a — partially refuted under CE, reframed by KL)* Under hard-label CE, `S_offset` did **not** widen Qwen3.5-4B's safe LR basin or beat `S0` on joins (`24` vs `31`, and `0/40` with `D`). Under soft-logit KL (Stage B1), however, `S_offset` (`O KL 3e-6`) avoided `S0`'s decay-induced array-arg errors (`2/40` vs `21/40`) and eliminated drift (`-0.00458` BOS).
+  - *(H2b — confirmed in Stage B1 `07256c1`)* Raw-logit top-64 KL context distillation into `S_offset` (`O KL 3e-6`) retained **92.5%** of prefixed teacher joins (`37/40`) and **98.2%** of teacher PTC (`54/172`) at zero prefix-token cost and `-0.00458` BOS drift, beating both `S0_snapshot` (`27/40`) and hard-target `S0 CE` (`31/40`, `+0.34388` BOS).
+  - *(H2c — active in Stage B2)* Raw-logit state-to-weight consolidation (`O KL 3e-6 -> D`) reduces pointer/text forgetting and `.equals()` syntax collapse relative to direct SFT on `D` (`5/40` joins, `35/40` `.equals()`).
 
 ### Aim 3: Abductive Hypermedia Mesh & Declarative Executive Control
 **Objective:** Integrate Aims 1 and 2 into a cross-platform, privacy-preserving agentic runtime where servers—not prompts—own state, security boundaries, and multi-agent invariants.
 
-- **Core Architecture (detailed in `reports/ABDUCTIVE-HYPERMEDIA-MESH.md`):**
-  - **Transport & Auth:** Go `tsnet` capability servers over Headscale `Grants` + Information Flow Control (IFC) taint labels and bitemporal provenance.
-  - **Abductive Execution & Resumable PTC:** HATEOAS Pages + `/whyBlocked` Datalog explanations + resumable Psychoscript bytecode (`suspend`/`resume`) with At-Most-One Pivot bounded sagas and root-set compaction (`keep_refs`).
-  - **Declarative Executive Blackboard:** Six narrow executive capability servers (`artifacts`, `leases`, `telemetry`, `gates`, `witness`, `lineage-dag`) enforcing scope fences, hardware locks, and verifier soundness mechanically via Datalog rules.
-  - **Verifier-Gated Escalation & Self-Improvement:** Four-tier local-first ladder (Tier 0 greedy $\to$ Tier 1 batched `pass@4` with early exit $\to$ Tier 2 `S0`/`S_offset` portfolio + `PRUNETIR` transcript pruning $\to$ Tier 3 frontier decision escalation when online), harvesting `(winning_roll, losing_roll)` sibling pairs for offline distillation/PG updates.
+- **Core Architecture (detailed in `reports/ABDUCTIVE-HYPERMEDIA-MESH.md`; v0.1 live in `abductive-mesh` `42dcb63` + `looplab/serve_dory.py` `4c93218`):**
+  - **Transport & Auth:** Pure-Go `tsnet` capability servers (`meshd`, `srv-wikidata`) over Headscale `Grants` + host-only `psychoscript@0.21.0` `RefTable` IFC and bitemporal `/docs/` + `/board/whatStale` provenance (verified non-interference). *Note: HTTP HATEOAS + 4-tool PTC is the active boundary; an optional thin MCP facade remains an open scope decision.*
+  - **Live Local Dory Baseline (`AIM3-DORY-K4-BENCH.md`, `4c93218`):** Frozen BF16 Dory **K4 and K2 both reached 23/28 (82.1%)** (`8.803` / `8.526 GiB` peak MLX), with K2 40.3% faster (`450.0 s` vs `753.5 s`) and batched $B=4$ K4 hitting **8/8** on `cross-service`. Lockstep $B=4$ batching exposed a length-bias hazard under `counts[sig] >= 2` early collapse (short failing lanes canceling longer winning repairs), and `serve_dory.py` now supports both `--s0-path` and `--s-offset-path` with named per-request adapter selection.
+  - **Next Aim 3 Gaps:** Harder unhinted / multi-turn `keep_refs` compaction suite (`C1`, moving frozen K4 off the 82% ceiling) and cross-model `Qwen3.5-4B` verification on `abductive-mesh`.
 - **Primary Hypothesis (H3):** Combining indexed abductive hypermedia, mechanical Datalog gates, and verifier-gated batched sampling with a single calibrated `D` + hot-swappable `S0`/`S_offset` portfolio achieves higher multi-step reliability and lower latency/cost than flat-schema cloud-prompted baselines while guaranteeing non-interference across clearance boundaries.
 
 ---
 
 ## 4. Phased Execution & Resource Plan
 
-| Phase | Focus | Hardware | Concrete Milestone |
+| Phase | Focus | Hardware | Status / Milestone |
 |---|---|---|---|
-| **Phase 0 (In flight)** | Complete `RAZER-UPDATE-08` (Paper B review runs) & `s0-evo` PG vs. Evo JSD arms | RTX 4090 + 16 GiB Mac | Lock clean preliminary dataset |
-| **Phase 1 (Weeks 1–2)** | Aim 1 causal audit (`run_rules` doc×retry×example, Qwen owner-call audit, Dory budget-signal & card-sampling controls) | Mac MLX + RTX 4090 | Definitive Aim 1 report / paper |
-| **Phase 2 (Weeks 3–6)** | Aim 2 Pilot 1 (`S_offset` vs `S0` vs `D` + Dory `K1`) & raw-logit Context/State Distillation | RTX 4090 (primary) + Mac MLX | Definitive Aim 2 three-surface & consolidation study |
-| **Phase 3 (Weeks 7–12)** | Aim 3 Go/`tsnet` + Datalog blackboard prototype, 4-tier batched escalation harness, and end-to-end `A3+` multi-server benchmark | Local mesh (Mac + Linux + mobile approver) | Open-source prototype + Aim 3 systems paper |
+| **Phase 0** | `RAZER-UPDATE-08` (Paper B review runs) & `s0-evo` PG vs. Evo JSD arms | RTX 4090 + 16 GiB Mac | **Complete** (archived in `runs/s0-evo`) |
+| **Phase 1** | Aim 1 causal audit (`run_rules` doc×retry×example, Qwen owner-call & A4 overlap, Dory `B2` & card-sampling controls) | Mac MLX + RTX 4090 | **Complete** — Paper A (`d0c0b27` / `main` `46ffed1`, 16p, 949 literals, 63 exact tests) |
+| **Phase 2** | Aim 2 Pilot 1 Stage A (`00d1455`), Stage B1 Context $\to$ State (`07256c1`), Stage B2 State $\to$ Weight (`O KL 3e-6 -> D`) | RTX 4090 (primary) + Mac MLX | **Stage A & B1 Complete; Stage B2 In Flight** |
+| **Phase 3** | Aim 3 Go/`tsnet` + Mangle `abductive-mesh` (`42dcb63`), batched/offset `serve_dory.py` (`4c93218`), harder `keep_refs` suite (`C1`) & Qwen3.5-4B check | Local mesh (Mac + Razer + Headscale) | **v0.1 Live (`23/28` Frozen K4/K2); `C1` Hard Suite & Qwen Check Next** |
 
 ---
 
