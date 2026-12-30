@@ -8,7 +8,9 @@ Paper A asks what extra recurrent depth changes when a model must express a solu
 
 ## Build and verify
 
-Start in the repository root. The four vector PDFs are tracked. Build with pdfLaTeX and BibTeX using the shared bibliography. Verification uses Python 3.11 or later, Git and Poppler's `pdftotext`. It requires no inference runtime or raw evaluation files. The scripts read three exact Git objects directly. If necessary, fetch `mac/curve-v1`, `razer/paper-a-qwen-thinking` and `mac/aim1-audit` from `origin` without switching worktrees.
+Start in the repository root. Tectonic builds the manuscript using the shared bibliography and four tracked vector PDFs. Verification uses Python 3.11 or later, Git and Poppler's `pdftotext`. On macOS, install the typesetting and PDF tools with `brew install tectonic poppler`.
+
+Verification requires no inference runtime or raw evaluation files. The scripts read three exact Git objects directly. If necessary, fetch `mac/curve-v1`, `razer/paper-a-qwen-thinking` and `mac/aim1-audit` from `origin` without switching worktrees.
 
 ```sh
 git cat-file -e '9b09ec1d26d7fba23d45faa8a3d8d3ecfc1dd952^{commit}'
@@ -16,22 +18,15 @@ git cat-file -e '81ca9688477a7fbab97fb66e8355d6c5729e1401^{commit}'
 git cat-file -e 'ccfd0e03648803cbd543ceec582a6d0a3037e54b^{commit}'
 python3 -B papers/paper-a/check_paper.py --sources
 (
-  set -e
-  cd papers/paper-a
-  if [ -x build/tex/TinyTeX/bin/universal-darwin/pdflatex ]; then
-    export PATH="$PWD/build/tex/TinyTeX/bin/universal-darwin:$PATH"
-    export TEXMFVAR="$PWD/build/texmf-var" TEXMFCONFIG="$PWD/build/texmf-config" TEXMFHOME="$PWD/build/texmf-home"
-  fi
-  pdflatex -halt-on-error -interaction=nonstopmode main.tex
-  bibtex main
-  pdflatex -halt-on-error -interaction=nonstopmode main.tex
-  pdflatex -halt-on-error -interaction=nonstopmode main.tex
-  pdflatex -halt-on-error -interaction=nonstopmode main.tex
+  cd papers/paper-a &&
+  tectonic --untrusted --keep-logs --keep-intermediates main.tex
 )
 python3 -B papers/paper-a/check_paper.py --sources --build
 ```
 
-The review build used TeX Live 2026 with pdfTeX 1.40.29 and BibTeX 0.99e. The local `main.pdf`, TeX state and `build/` directory are ignored by Git. Keep the last logs for verification.
+Tectonic may download packages on the first build. Once they are cached, add `-C` after `tectonic` to build offline. Keep the TeX and BibTeX logs for verification. Git ignores the local `main.pdf`, intermediate files, logs and `build/` directory.
+
+The original review PDF used TeX Live 2026 with pdfTeX 1.40.29 and BibTeX 0.99e. Tectonic can produce different line breaks.
 
 ## Reproduce the figures
 
