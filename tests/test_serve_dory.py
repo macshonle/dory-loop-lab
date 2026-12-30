@@ -475,6 +475,48 @@ class TestBatchServer(ServerCase):
     def test_lane_cap(self):
         self.assert_batch_sizes(5, [4, 1])
 
+    def test_serial_fifo_decodes_singletons(self):
+        self.server.serial = {}
+        self.assert_batch_sizes(4, [1, 1, 1, 1])
+
+    def test_invalid_serial_order(self):
+        import argparse
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "order.json"
+            for seeds in ([7, 7], [True], ["7"], None):
+                path.write_text(json.dumps({"dory-k4": seeds}))
+                with self.assertRaises(argparse.ArgumentTypeError):
+                    serve.serial_order(path)
+
+    def test_serial_replays_seed_order_and_skips_closed_sibling(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "order.json"
+            path.write_text(json.dumps({"dory-k4:o_kl": [2, 0]}))
+            self.server.serial = serve.serial_order(path)
+        self.server.adapters = ("o_kl",)
+        ready, resume = Event(), Event()
+        seen = []
+
+        def generate(lanes, tokens):
+            (lane,) = lanes
+            seen.append(lane.request.seed)
+            if lane.request.seed == 2:
+                ready.set()
+                resume.wait(3)
+            lane.emit(None)
+
+        clients = self.launch(generate, *[{"model": "dory-k4:o_kl"}] * 4)
+        self.assertTrue(ready.wait(3))
+        clients[1].sock.shutdown(socket.SHUT_RDWR)
+        clients[1].close()
+        resume.set()
+        for i in (2, 0, 3):
+            with clients[i].getresponse() as response:
+                self.assertEqual(response.status, 200)
+                response.read()
+        self.assertEqual(seen, [2, 0, 3])
+
     def test_half_context_fits_two_rows(self):
         self.backend.encode.return_value = [0] * (serve.CONTEXT // 2 - 512)
         self.assert_batch_sizes(4, [2, 2])

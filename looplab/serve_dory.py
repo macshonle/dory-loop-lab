@@ -148,6 +148,27 @@ def adapter_spec(value):
     return name, kind, Path(path)
 
 
+def serial_order(path):
+    """Read per-model seed order for replaying a serialized comparison."""
+    try:
+        orders = json.loads(Path(path).read_bytes())
+    except (OSError, ValueError) as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+    if not isinstance(orders, dict) or any(
+        not isinstance(seeds, list)
+        or any(type(seed) is not int for seed in seeds)
+        or len(set(seeds)) != len(seeds)
+        for seeds in orders.values()
+    ):
+        raise argparse.ArgumentTypeError(
+            "Expected model IDs mapped to unique integer seeds"
+        )
+    return {
+        model: {seed: i for i, seed in enumerate(seeds)}
+        for model, seeds in orders.items()
+    }
+
+
 class Dory:
     """Construct and use only under the shared Metal file lock."""
 
@@ -251,13 +272,14 @@ class ChatServer(ThreadingHTTPServer):
     # Join all request threads and the sole MLX worker before unlocking Metal.
     daemon_threads = False
 
-    def __init__(self, host, port, backend, adapters=()):
+    def __init__(self, host, port, backend, adapters=(), *, serial=None):
         address = loopback(host)
         self.address_family = (
             socket.AF_INET6 if address.version == 6 else socket.AF_INET
         )
         self.backend = backend
         self.adapters = tuple(adapters)
+        self.serial = serial
         self.stopping = threading.Event()
         self.ready = threading.Condition()
         self.pending = []
@@ -286,6 +308,8 @@ class ChatServer(ThreadingHTTPServer):
                     continue
                 first = self.pending[0]
                 req = first.request
+                if self.serial is not None and req.model not in self.serial:
+                    return [self.pending.pop(0)]
                 # The full model ID includes the adapter name.
                 group = [
                     lane
@@ -300,6 +324,16 @@ class ChatServer(ThreadingHTTPServer):
                     continue
                 for lane in group:
                     self.pending.remove(lane)
+                if self.serial is not None:
+                    # Reproduce which sibling runs first, never its verdict.
+                    # Unrecorded seeds follow the observed ones in numeric order.
+                    rank = self.serial[req.model]
+                    group.sort(
+                        key=lambda lane: (
+                            rank.get(lane.request.seed, len(rank)),
+                            lane.request.seed or 0,
+                        )
+                    )
                 return group
         return []
 
@@ -308,6 +342,16 @@ class ChatServer(ThreadingHTTPServer):
             self._serve_group(self._group())
 
     def _serve_group(self, group):
+        if self.serial is None:
+            self._serve_batch(group)
+            return
+        for lane in group:
+            self._serve_batch([lane])
+            # As in the original generation lock, flush the HTTP
+            # response before starting a fresh cache for the next lane.
+            lane.closed.wait()
+
+    def _serve_batch(self, group):
         try:
             self._dispatch([lane for lane in group if not lane.disconnected()])
         except Exception:
@@ -482,6 +526,15 @@ def main():
     parser.add_argument("--host", default="127.0.0.1", type=loopback)
     parser.add_argument("--port", type=int, default=8081)
     parser.add_argument(
+        "--serial",
+        nargs="?",
+        const={},
+        type=serial_order,
+        metavar="ORDER_JSON",
+        help="Generate one request at a time. Optional JSON maps model IDs to "
+        "seed lists for ordering simultaneous requests with identical prompts.",
+    )
+    parser.add_argument(
         "--s0-path",
         type=Path,
         help="S0 .safetensors (checks adjacent JSON digest if present)",
@@ -506,7 +559,9 @@ def main():
     try:
         with greedy.exclusive(ROOT / confirm.LOCK):
             backend = Dory(args.s0_path, args.s_offset_path, args.adapters)
-            with ChatServer(args.host, args.port, backend, backend.adapters) as server:
+            with ChatServer(
+                args.host, args.port, backend, backend.adapters, serial=args.serial
+            ) as server:
                 logger.info("Listening on %s", server.server_address)
                 server.serve_forever()
     except KeyboardInterrupt:

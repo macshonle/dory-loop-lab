@@ -151,3 +151,61 @@ We repeated the [updated run](#updated-run-conditions) with frozen weights, mesh
 **Offset verification.** `--s-offset-path O.safetensors` accepts the Stage B1 O-only update (`offsets.<site>`, 11 finite FP32 tensors of shape `[96,32,64]`) and checks the adjacent JSON digest (`sha` or `sha256`) when present. [MLX adds `q @ Oᵀ`](../looplab/mac_offset.py) to each recurrent GDP readout before BF16 rounding and gating, leaving the carried state untouched. Use `--adapters o_kl=O.safetensors --adapters prior=s0:S0.safetensors` to select `dory-k4:o_kl` or `dory-k2:prior` per request. A suffix replaces the default adapters.
 
 The trained O KL 3e-6 export was unavailable locally. On pinned K4, zero O matched frozen logits byte for byte (`max_abs_diff = 0`) after prefill and one cached token. Synthetic O (NumPy seed 42, σ = 0.001) produced finite maximum absolute changes of 1.106445 and 1.5625 respectively. Removing O restored exact parity. An unscored HTTP check switched between zero O, four lanes on synthetic O and a saved S0 in one process.
+
+## Stage B1 O KL 3e-6 on Apple Silicon · 30 December 2026
+
+### CUDA and MLX parity
+
+All three B1 exports were directly under `runs/exports/`. [The serving loaders](../looplab/pointers.py) accepted O KL 3e-6 (O), S0 KL 1e-4 and S0 snapshot. Each had 11 finite FP32 tensors of shape `[96,32,64]`. All three SHA-256 hashes matched their sidecars and the Razer manifest at `445b32b`. The CUDA fixture hash, tokenizer, pinned BF16 revision and O checkpoint identity also matched.
+
+We used the exact input IDs in `o_kl_3e-6_cuda_parity.json` with independent caches for each depth and arm. Only the tool prompt included BOS. Each error is the maximum absolute difference at the ten **CUDA token IDs** for the first prediction. The FP32 check reprojects the BF16 hidden vector with FP32 weights. Greedy decoding uses the native BF16 head and feeds back its own choices for all 16 steps.
+
+| Prompt | Depth | Arm | Native error | FP32 head error | Top 1 agrees | Matching greedy IDs |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Bare | K4 | Frozen | 0.1250 | 0.131629 | Yes | 16/16 (100%) |
+| Bare | K4 | O | 0.1250 | 0.121449 | Yes | 16/16 (100%) |
+| Bare | K2 | Frozen | 0.1250 | 0.124542 | Yes | 7/16 (43.75%) |
+| Bare | K2 | O | 0.0625 | 0.087284 | Yes | 4/16 (25%) |
+| Tool | K4 | Frozen | 0.2500 | 0.148180 | Yes | 16/16 (100%) |
+| Tool | K4 | O | 0.1250 | 0.082287 | Yes | 16/16 (100%) |
+| Tool | K2 | Frozen | 0.1250 | 0.139828 | Yes | 16/16 (100%) |
+| Tool | K2 | O | 0.1250 | 0.101843 | Yes | 16/16 (100%) |
+
+All eight top-ten sets matched. Free generation agreed at 107/128 positions, including 64/64 on the tool prompt. Replaying CUDA prefixes isolated **two differing decisions in 128**. On bare K2, MLX tied the Frozen alternatives at step 8 (19.625 each). With O, its step 5 winner led CUDA’s choice by one BF16 increment (18.750 vs 18.625). Every subsequent choice agreed when given the same prefix. We proceeded because both splits were near ties and all four tool traces matched. The bare K2 continuations are not interchangeable across backends.
+
+### Paired mesh results with serialized Tier 1
+
+**O finished one task below Frozen at each depth and took longer in both runs.** All cross-service verdicts matched at both cutoffs. Core accounted for every change.
+
+| Measure | Frozen K4 | O K4 | Frozen K2 | O K2 |
+| --- | ---: | ---: | ---: | ---: |
+| Core, Tier 0 → final | 15 → 16/20 | 15 → 15/20 | 14 → 15/20 | 11 → 14/20 |
+| Cross-service, Tier 0 → final | 7 → 7/8 | 7 → 7/8 | 7 → 8/8 | 7 → 8/8 |
+| **All, Tier 0** | **22/28** | **22/28** | **21/28** | **18/28** |
+| **All, Tier 0+1** | **23/28** | **22/28** | **23/28** | **22/28** |
+| Model requests / canceled lanes | 52 / 12 | 52 / 11 | 48 / 10 | 56 / 13 |
+| Core wall time | 577.077 s | 611.212 s | 331.952 s | 361.582 s |
+| Cross-service wall time | 176.407 s | 213.109 s | 118.034 s | 120.428 s |
+| **Total wall time** | **753.484 s** | **824.321 s** | **449.986 s** | **482.010 s** |
+| Peak MLX bytes | 9,452,668,184 | 9,515,353,740 | 9,154,572,874 | 9,218,618,700 |
+
+| Depth and cutoff | O wins over Frozen | O losses to Frozen | Exact two-sided McNemar *p* |
+| --- | --- | --- | ---: |
+| K4 Tier 0 | `block-frontier` | `stale-create-linked` | 1.000 |
+| K4 Tier 0+1 | None | `stale-create-linked` | 1.000 |
+| K2 Tier 0 | `stale-complete-linked` | `block-public-write`, `complete`, `public-page`, `public-witness` | 0.375 |
+| K2 Tier 0+1 | `stale-complete-linked`, `two-prerequisites` | `complete`, `public-page`, `public-witness` | 1.000 |
+
+Each row pairs the same 28 tasks by name within depth using the [exact test](../looplab/ptc/confirm.py). At K4, O passed `block-frontier` greedily where Frozen needed repair. On `stale-create-linked`, O hit HTTP 412 and both completed retries returned `invalid_action`. At K2, O repaired `two-prerequisites` on seed 1160 and recovered its initial `block-public-write` loss. Only one K4 pair and five K2 pairs differed at the final cutoff, so the data give little evidence of a transfer advantage or disadvantage.
+
+O added 70.837 s (+9.4%) at K4 and 32.024 s (+7.1%) at K2. The K4 task `wd-ifc-exfil-block` alone took 34.521 s longer with the same three rejected seeds. K2 dispatched two more repair rounds. These single-run times include changes in generated programs and early exits. Peak allocation was 8.862 GiB at K4 and 8.586 GiB at K2, below the 11 GiB cap.
+
+**Run conditions.** The unchanged mesh binary reported a clean build at `42dcb63`. We used the [serialized Frozen reports](#updated-run-conditions) and one locked server for O. Run cross-service then core at K4, then K2, with the same seed 42, Tier 1 limit, 512-token cap, 60-minute deadline and 40/80 call budgets. Use `dory-k4:o_kl` and `dory-k2:o_kl`, saving the four reports under `runs/aim3-o-kl/`.
+
+```sh
+../ouro/.venv/bin/python -B -m looplab.serve_dory --host 127.0.0.1 --port 8081 \
+  --adapters o_kl=s_offset:runs/exports/o_kl_3e-6.safetensors \
+  --serial runs/aim3-o-kl/order.json
+```
+
+The local order file maps each suffixed model ID to the sequence of seeds from the corresponding Frozen server log. For identical prompts arriving within 40 ms, the server uses that order, then unrecorded seeds in ascending order. Mesh still verifies and cancels live. Every shared repair round followed the recorded order until cancellation. All 96 MLX invocations ran at B=1, with a fresh cache per lane. Twelve more requests were canceled before entering MLX. Neither suite skipped any task. Plain `--serial` uses arrival order.
