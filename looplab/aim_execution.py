@@ -89,6 +89,10 @@ def safe(drifts, a1):
     return max(drifts.values()) <= 0.05 and a1 >= 75
 
 
+def dory_screen(winner):
+    return [winner, *(v for v in ("1e-5", "3e-6") if float(v) < float(winner))]
+
+
 def schedule(run, cpu):
     gates()
     a1 = read(ROOT / "a1.json")
@@ -145,11 +149,11 @@ def schedule(run, cpu):
                     for arm in ("s0", "D", "s0-D"):
                         add(ALIAS[arm] + "421", arm)
                 tested = {}
-                for rate in dict.fromkeys([offset, "1e-4"]):
+                for rate in dory_screen(offset):
                     name = f"O421-{rate}"
                     info = add(name, "offset", 421, rate)
                     tested[rate] = safe(info["drift"], futures[name].result()["a1"])
-                    if tested[rate] or float(rate) <= 1e-4:
+                    if tested[rate]:
                         break
                 offset = rate
                 block.update(selected=offset, screening=tested)

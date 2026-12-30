@@ -25,6 +25,8 @@ class Rates(unittest.TestCase):
                              {"s0": "1e-5", "offset": "3e-5"})
 
     def test_retention(self):
+        self.assertEqual(aim_execution.dory_screen("3e-5"), ["3e-5", "1e-5", "3e-6"])
+        self.assertEqual(aim_execution.dory_screen("1e-5"), ["1e-5", "3e-6"])
         self.assertTrue(aim_execution.safe({"a": -0.4, "b": 0.05}, 75))
         self.assertFalse(aim_execution.safe({"a": 0.0501, "b": -0.1}, 84))
         self.assertFalse(aim_execution.safe({"a": 0., "b": 0.}, 74))
