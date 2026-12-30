@@ -1,6 +1,7 @@
-"""Exercise the chat protocol over loopback with a CPU-only token iterator."""
+"""Loopback protocol tests and opt-in locked MLX checks on the pinned weights."""
 
 import json
+import os
 import socket
 import tempfile
 import time
@@ -113,14 +114,74 @@ class TestRequest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "hash"):
                 load_s0(path, require_original_fit=False)
 
+    def test_offset_serving_export(self):
+        import hashlib
 
-class TestServer(unittest.TestCase):
+        import numpy as np
+        from safetensors.numpy import save_file
+
+        from looplab.pointers import S0_SITES, load_s_offset
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "o.safetensors"
+            meta = path.with_suffix(".json")
+            states = {
+                f"offsets.{i}": np.zeros((96, 32, 64), np.float32) for i in S0_SITES
+            }
+            save_file(states, path)
+            sha = hashlib.sha256(path.read_bytes()).hexdigest()
+            meta.write_text(json.dumps({"sha": sha}))
+            digest, checked = load_s_offset(path)
+            self.assertEqual(digest, sha)
+            self.assertEqual(set(checked), {f"p{i}" for i in S0_SITES})
+            meta.write_text(json.dumps({"sha": "wrong"}))
+            with self.assertRaisesRegex(ValueError, "hash"):
+                load_s_offset(path)
+            meta.unlink()
+            for bad in (
+                np.zeros((96, 64, 32), np.float32),
+                np.zeros((96, 32, 64), np.float16),
+                np.full((96, 32, 64), np.nan, np.float32),
+            ):
+                save_file({**states, "offsets.15": bad}, path)
+                with self.assertRaisesRegex(ValueError, "tensors"):
+                    load_s_offset(path)
+            del states["offsets.15"]
+            save_file(states, path)
+            with self.assertRaisesRegex(ValueError, "tensors"):
+                load_s_offset(path)
+
+    def test_offset_groups_adjacent_value_heads(self):
+        import numpy as np
+
+        from looplab.mac_offset import read_offset
+
+        q = np.arange(2 * 3 * 2 * 4, dtype=np.float32).reshape(2, 3, 2, 4)
+        offset = np.arange(24 * 5 * 4, dtype=np.float32).reshape(24, 5, 4)
+        expected = np.einsum("bthk,hvk->bthv", np.repeat(q, 12, axis=2), offset)
+        np.testing.assert_array_equal(read_offset(q, offset), expected)
+
+    def test_named_adapters(self):
+        self.assertEqual(
+            serve.adapter_spec("o_kl=o.safetensors"),
+            ("o_kl", "s_offset", Path("o.safetensors")),
+        )
+        self.assertEqual(
+            serve.adapter_spec("short=s0:s.safetensors"),
+            ("short", "s0", Path("s.safetensors")),
+        )
+        model = "dory-k4-thinking:o_kl"
+        r = serve.parse_request({**REQUEST, "model": model}, ("o_kl",))
+        self.assertEqual((r.adapter, r.k, r.thinking), ("o_kl", 4, True))
+        self.assertTrue(r.prompt.endswith("<think>\n"))
+        with self.assertRaises(serve.UnknownModel):
+            serve.parse_request({**REQUEST, "model": model})
+
+
+class ServerCase(unittest.TestCase):
     def setUp(self):
         self.backend = Mock()
         self.backend.encode.return_value = [1, 2, 3]
-        self.backend.generate.side_effect = lambda req, tokens, disconnected: iter(
-            ("α", "\nβ", None)
-        )
         self.server = self.enterContext(serve.ChatServer("127.0.0.1", 0, self.backend))
         thread = Thread(target=self.server.serve_forever, args=(0.01,))
         thread.start()
@@ -141,6 +202,18 @@ class TestServer(unittest.TestCase):
             client.request("GET", path)
         return client
 
+
+class TestServer(ServerCase):
+    def setUp(self):
+        super().setUp()
+
+        def generate(lanes, tokens):
+            for lane in lanes:
+                for delta in ("α", "\nβ", None)[: lane.request.max_tokens]:
+                    lane.emit(delta)
+
+        self.backend.generate_batch.side_effect = generate
+
     def test_routes(self):
         self.assertEqual(
             json.load(self.send("/health").getresponse()),
@@ -154,7 +227,7 @@ class TestServer(unittest.TestCase):
         with self.send(model="unknown").getresponse() as response:
             self.assertEqual(response.status, 404)
             self.assertIn("error", json.load(response))
-        self.backend.generate.assert_not_called()
+        self.backend.generate_batch.assert_not_called()
 
     def test_json_stop(self):
         body = json.load(self.send().getresponse())
@@ -175,20 +248,18 @@ class TestServer(unittest.TestCase):
             with self.subTest(options=options), self.send(**options).getresponse() as r:
                 self.assertEqual(r.status, 400)
                 self.assertIn("error", json.load(r))
-        self.backend.generate.assert_not_called()
+        self.backend.generate_batch.assert_not_called()
 
     def test_sse_delivers_text_before_eos(self):
         resume = Event()
 
-        def generate(req, tokens, disconnected):
-            yield ""
-            yield "live"
-            if resume.wait(3):
-                yield None
-            else:
-                yield "buffered"
+        def generate(lanes, tokens):
+            (lane,) = lanes
+            lane.emit("")
+            lane.emit("live")
+            lane.emit(None if resume.wait(3) else "buffered")
 
-        self.backend.generate.side_effect = generate
+        self.backend.generate_batch.side_effect = generate
         with self.send(stream=True).getresponse() as response:
 
             def frame():
@@ -230,21 +301,24 @@ class TestServer(unittest.TestCase):
         started, stopped = Event(), Event()
         steps = []
 
-        def generate(req, tokens, disconnected):
+        def generate(lanes, tokens):
+            (lane,) = lanes
             try:
                 started.set()
                 # Wait for TCP to deliver the FIN before finishing the
                 # in-flight token. A mock can outrun the loopback interface.
                 deadline = time.monotonic() + 3
-                while not disconnected() and time.monotonic() < deadline:
+                while not lane.disconnected() and time.monotonic() < deadline:
                     time.sleep(0.001)
                 for i in range(10):
                     steps.append(i)
-                    yield "x"
+                    lane.emit("x")
+                    if lane.disconnected():
+                        break
             finally:
                 stopped.set()
 
-        self.backend.generate.side_effect = generate
+        self.backend.generate_batch.side_effect = generate
         client = self.send(stream=stream)
         self.assertTrue(started.wait(3))
         client.sock.shutdown(socket.SHUT_RDWR)
@@ -256,20 +330,21 @@ class TestServer(unittest.TestCase):
         active, parsed, resume, raced = Event(), Event(), Event(), Event()
         parse = serve.parse_request
 
-        def observe(data):
-            req = parse(data)
+        def observe(*args):
+            req = parse(*args)
             if req.k == 2:
                 parsed.set()
             return req
 
-        def generate(req, tokens, disconnected):
-            if req.k == 2:
+        def generate(lanes, tokens):
+            (lane,) = lanes
+            if lane.request.k == 2:
                 raced.set()
             active.set()
             resume.wait(3)
-            yield None
+            lane.emit(None)
 
-        self.backend.generate.side_effect = generate
+        self.backend.generate_batch.side_effect = generate
         first = self.send()
         self.assertTrue(active.wait(3))
         with patch.object(serve, "parse_request", observe):
@@ -283,4 +358,236 @@ class TestServer(unittest.TestCase):
             response.read()
         first.close()
         self.doCleanups()
-        self.backend.generate.assert_called_once()
+        self.backend.generate_batch.assert_called_once()
+
+
+class TestBatchServer(ServerCase):
+    def launch(self, generate, *options):
+        from threading import Barrier
+
+        # Let all HTTP threads finish parsing before the grouping window starts.
+        ready = Barrier(len(options), timeout=3)
+        parse = serve.parse_request
+
+        def together(*args, **kwargs):
+            request = parse(*args, **kwargs)
+            ready.wait()
+            return request
+
+        self.enterContext(patch.object(serve, "parse_request", together))
+        self.backend.generate_batch.side_effect = generate
+        return [self.send(seed=i, **opts) for i, opts in enumerate(options)]
+
+    def test_pair_shares_prompt_with_independent_limits(self):
+        def generate(lanes, tokens):
+            for lane in lanes:
+                lane.emit(str(lane.request.seed))
+                if lane.request.max_tokens > 1:
+                    lane.emit(None)
+
+        pair = self.launch(generate, {"max_tokens": 1}, {"max_tokens": 2})
+        for seed, client in enumerate(pair):
+            body = json.load(client.getresponse())
+            choice = body["choices"][0]
+            self.assertEqual(choice["message"]["content"], str(seed))
+            self.assertEqual(choice["finish_reason"], ("length", "stop")[seed])
+            self.assertEqual(body["usage"]["completion_tokens"], seed + 1)
+        self.backend.encode.assert_called_once_with(
+            serve.render_chat(REQUEST["messages"])
+        )
+        self.backend.generate_batch.assert_called_once()
+
+    def test_four_lanes_drop_only_disconnected_client(self):
+        started = Event()
+        canceled = []
+
+        def generate(lanes, tokens):
+            for lane in lanes:
+                lane.emit(str(lane.request.seed))
+            started.set()
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                if any(lane.disconnected() for lane in lanes):
+                    break
+                time.sleep(0.001)
+            for lane in lanes:
+                if lane.disconnected():
+                    canceled.append(lane.request.seed)
+                    continue
+                lane.emit("!")
+                lane.emit(None)
+
+        drop, first, second, stream = self.launch(
+            generate, {}, {}, {}, {"stream": True}
+        )
+        self.assertTrue(started.wait(3))
+        drop.sock.shutdown(socket.SHUT_RDWR)
+        drop.close()
+        for seed, client in enumerate((first, second), 1):
+            body = json.load(client.getresponse())
+            self.assertEqual(body["choices"][0]["message"]["content"], f"{seed}!")
+            self.assertEqual(body["usage"]["completion_tokens"], 3)
+        with stream.getresponse() as response:
+            frames = response.read().split(b"\n\n")
+        self.assertEqual(frames[-2:], [b"data: [DONE]", b""])
+        chunks = [json.loads(f.removeprefix(b"data: ")) for f in frames[:-2]]
+        self.assertEqual(
+            [c["choices"][0]["delta"]["content"] for c in chunks[1:-2]], ["3", "!"]
+        )
+        self.assertEqual(chunks[-2]["choices"][0]["finish_reason"], "stop")
+        self.assertEqual(chunks[-1]["usage"]["completion_tokens"], 3)
+        self.assertEqual(canceled, [0])
+        self.backend.encode.assert_called_once()
+        self.backend.generate_batch.assert_called_once()
+
+    def test_other_models_adapters_and_prompts_never_share_a_prefill(self):
+        self.server.adapters = ("o_kl",)
+
+        def generate(lanes, tokens):
+            for lane in lanes:
+                lane.emit(None)
+
+        clients = self.launch(
+            generate,
+            {},
+            {"model": "dory-k2"},
+            {"model": "dory-k4:o_kl"},
+            {"messages": [{"role": "user", "content": "Other"}]},
+        )
+        for client in clients:
+            body = json.load(client.getresponse())
+            self.assertEqual(body["choices"][0]["finish_reason"], "stop")
+        self.assertEqual(self.backend.generate_batch.call_count, 4)
+
+    def assert_batch_sizes(self, count, sizes):
+        def generate(lanes, tokens):
+            for lane in lanes:
+                lane.emit(None)
+
+        clients = self.launch(generate, *[{} for _ in range(count)])
+        for client in clients:
+            with client.getresponse() as response:
+                self.assertEqual(response.status, 200)
+                response.read()
+        calls = self.backend.generate_batch.call_args_list
+        self.assertEqual([len(c.args[0]) for c in calls], sizes)
+
+    def test_lane_cap(self):
+        self.assert_batch_sizes(5, [4, 1])
+
+    def test_half_context_fits_two_rows(self):
+        self.backend.encode.return_value = [0] * (serve.CONTEXT // 2 - 512)
+        self.assert_batch_sizes(4, [2, 2])
+
+
+@unittest.skipUnless(os.getenv("DORY_TEST_METAL") == "1", "Requires pinned MLX Dory")
+class TestMetalServer(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import numpy as np
+        from safetensors.numpy import save_file
+
+        from looplab.pointers import S0_SITES
+        from looplab.ptc import confirm, greedy
+
+        cls.enterClassContext(greedy.exclusive(serve.ROOT / confirm.LOCK))
+        folder = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        zero, delta = folder / "zero.safetensors", folder / "delta.safetensors"
+        rng = np.random.default_rng(42)
+        arrays = {f"offsets.{i}": np.zeros((96, 32, 64), np.float32) for i in S0_SITES}
+        save_file(arrays, zero)
+        for tensor in arrays.values():
+            tensor[:] = rng.normal(0, 0.001, tensor.shape)
+        save_file(arrays, delta)
+        cls.backend = serve.Dory(
+            s_offset_path=zero, adapters=[("edit", "s_offset", delta)]
+        )
+        cls.addClassCleanup(delattr, cls, "backend")
+
+    def test_k4_offset_prefill_and_cached_logits(self):
+        import mlx.core as mx
+        import numpy as np
+
+        from looplab.mac_offset import readout_offsets
+
+        engine = self.backend.engine
+        engine.net.set_loops(4)
+        tokens = engine.encode("The capital of France is")
+
+        def logits(offset):
+            with readout_offsets(engine.net, offset):
+                cache = engine.net.make_cache()
+                rows = []
+                for ids in (tokens, [42]):
+                    h = engine.net(mx.array([ids]), cache=cache)
+                    rows.append(np.asarray(engine.head(h[:, -1]).astype(mx.float32)))
+                return np.concatenate(rows)
+
+        frozen = logits(None)
+        zero = logits(self.backend.default[1])
+        self.assertEqual(np.max(np.abs(frozen - zero)), 0)
+        self.assertEqual(frozen.tobytes(), zero.tobytes())
+        changed = logits(self.backend.adapters["edit"][1])
+        self.assertTrue(np.isfinite(changed).all())
+        self.assertTrue((np.max(np.abs(frozen - changed), axis=1) > 0).all())
+        self.assertEqual(frozen.tobytes(), logits(None).tobytes())
+
+    def test_shared_prefill_and_lane_compaction(self):
+        import mlx.core as mx
+
+        from looplab.mac_decode import decode
+
+        engine = self.backend.engine
+        prompt = engine.encode("A list of colors:\n1.")
+        shapes = []
+
+        class TraceNet:
+            def __call__(self, inputs, cache):
+                shapes.append(inputs.shape)
+                return engine.net(inputs, cache=cache)
+
+            def __getattr__(self, name):
+                return getattr(engine.net, name)
+
+        def run(width, cancel):
+            from types import SimpleNamespace
+
+            shapes.clear()
+            results = [[] for _ in range(width)]
+            lanes = []
+            for i, result in enumerate(results):
+                request = serve.parse_request(
+                    dict(
+                        REQUEST,
+                        seed=10 + i,
+                        temperature=1.3,
+                        top_p=0.95,
+                        presence_penalty=0.2,
+                        max_tokens=5,
+                    )
+                )
+                lane = serve.Lane(
+                    request, lambda i=i, row=result: i in cancel and len(row) >= 2
+                )
+                lane.emit = result.append
+                lanes.append(lane)
+            # Force a fixed horizon independent of any sampled EOS.
+            traced = SimpleNamespace(
+                net=TraceNet(), tok=engine.tok, eos=set(), head=engine.head
+            )
+            decode(traced, lanes, prompt, None)
+            self.assertLess(mx.get_peak_memory(), 11 * 2**30)
+            return results
+
+        pair = run(2, set())
+        self.assertEqual(shapes, [(1, len(prompt))] + [(2, 1)] * 4)
+        self.assertNotEqual(pair[0], pair[1])
+        complete = run(4, set())
+        group = run(4, {1})
+        self.assertEqual(shapes, [(1, len(prompt)), (4, 1)] + [(3, 1)] * 3)
+        self.assertEqual(list(map(len, group)), [5, 2, 5, 5])
+        self.assertEqual(group[0], pair[0])
+        self.assertEqual(group[1], pair[1][:2])
+        self.assertEqual(group[2:], complete[2:])  # Both rows changed indices.
+        self.assertEqual(run(2, {0, 1}), [r[:2] for r in pair])
+        self.assertEqual(shapes, [(1, len(prompt)), (2, 1)])

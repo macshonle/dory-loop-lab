@@ -1,6 +1,6 @@
 # Aim 3 · Local Dory 2.0 4B on the mesh benchmark
 
-**All three configurations passed 23/28 after repairs.** Under the updated contract, K4 won two tasks that K2 missed, and K2 won two that K4 missed. K2 took **40.3% less wall time** (449.986 vs 753.484 seconds). With only four discordant final outcomes, this run gives little evidence about a depth advantage.
+**All three serialized configurations passed 23/28 after repairs.** Under the updated contract, K4 won two tasks that K2 missed, and K2 won two that K4 missed. K2 took **40.3% less wall time** (449.986 vs 753.484 seconds). With only four discordant final outcomes, this run gives little evidence about a depth advantage.
 
 ## Contract update and depth ablation · 30 December 2026
 
@@ -127,3 +127,27 @@ mesh=../abductive-mesh
 ```
 
 The 60-minute suite deadline allowed core to finish past the five-minute default. Wall time excludes model load. CPU tests overlapped cross-service. Peak MLX allocation was 8.768 GiB under the 11 GiB limit. Local instrumentation recorded synthetic completions by seed for diagnosis. In a separate unscored check, `--s0-path runs/sprint-03/s0.safetensors` streamed 57 text deltas to the mesh viewer (`--debug-port=8789`).
+
+## Shared-prefix Tier 1 and Aim 2 offsets · 30 December 2026
+
+**K4 recovered `wd-ifc-exfil-block` at Tier 1.** Seed 2361 read the confidential document and refused without opening Wikidata. Mesh had canceled that seed in the serialized run. K2 passed greedily both times. Both depths lost `block-frontier` when two matching failures canceled the previous winning seeds (1761 at K4, 1760 at K2). All greedy verdicts were unchanged.
+
+| Measure | K4 serialized | K4 batched | K2 serialized | K2 batched |
+| --- | ---: | ---: | ---: | ---: |
+| Core, Tier 0 → final | 15 → 16/20 | 15 → 15/20 | 14 → 15/20 | 14 → 14/20 |
+| Cross-service, Tier 0 → final | 7 → 7/8 | 7 → 8/8 | 7 → 8/8 | 7 → 8/8 |
+| **All, Tier 0 → final** | **22 → 23/28** | **22 → 23/28** | **21 → 23/28** | **21 → 22/28** |
+| Tier 1 wall time | 247.337 s | 243.690 s (1.015×) | 151.896 s | 171.917 s (0.884×) |
+| Core wall time | 577.077 s | 555.696 s | 331.952 s | 326.473 s |
+| Cross-service wall time | 176.407 s | 166.752 s | 118.034 s | 135.615 s |
+| **Combined wall time** | **753.484 s** | **722.448 s (1.043×)** | **449.986 s** | **462.088 s (0.974×)** |
+| Mesh canceled lanes | 12 | 13 | 10 | 10 |
+| Peak MLX bytes | 9,452,668,184 | 9,452,651,416 | 9,154,572,874 | 9,154,589,266 |
+
+Speedup is serialized time divided by batched time. Tier 1 counts each round once using the elapsed time mesh records on canceled lanes when the workers join. Cancellations count unverified lanes, including responses that may already have finished. **K4 saved 31.036 s overall**, of which 27.383 s came from greedy calls. **K2 took 12.102 s longer**. Its `wd-limit-recovery` repair rose from 17.870 to 38.894 s. With one run per configuration and different early exits, these timings show no consistent batching speedup.
+
+We repeated the [updated run](#updated-run-conditions) with frozen weights, mesh `42dcb63` and `--report=".bench-dory-k$k-batched-${suite%-service}.json"` in the lab checkout. The [server](../looplab/serve_dory.py) grouped identical model IDs and rendered prompts within 40 ms. All 11 repair rounds (six K4, five K2) ran at B=4 after one B=1 prefill each. The highest peak was 8.803 GiB under the 11 GiB limit. In separate live streaming checks, three siblings finished after one client disconnected and a batch stopped when all four disconnected.
+
+**Offset verification.** `--s-offset-path O.safetensors` accepts the Stage B1 O-only update (`offsets.<site>`, 11 finite FP32 tensors of shape `[96,32,64]`) and checks the adjacent JSON digest (`sha` or `sha256`) when present. [MLX adds `q @ Oᵀ`](../looplab/mac_offset.py) to each recurrent GDP readout before BF16 rounding and gating, leaving the carried state untouched. Use `--adapters o_kl=O.safetensors --adapters prior=s0:S0.safetensors` to select `dory-k4:o_kl` or `dory-k2:prior` per request. A suffix replaces the default adapters.
+
+The trained O KL 3e-6 export was unavailable locally. On pinned K4, zero O matched frozen logits byte for byte (`max_abs_diff = 0`) after prefill and one cached token. Synthetic O (NumPy seed 42, σ = 0.001) produced finite maximum absolute changes of 1.106445 and 1.5625 respectively. Removing O restored exact parity. An unscored HTTP check switched between zero O, four lanes on synthetic O and a saved S0 in one process.

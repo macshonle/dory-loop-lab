@@ -4,6 +4,8 @@ import argparse
 import ipaddress
 import json
 import logging
+import queue
+import re
 import select
 import signal
 import socket
@@ -24,6 +26,8 @@ MODELS = {"dory-k4": 4, "dory-k2": 2, "dory-k4-thinking": 4}
 THINKING = "dory-k4-thinking"
 # Bound the per-visit KV caches in addition to limiting individual prefills.
 CONTEXT = 16384
+MAX_BATCH = 4
+COALESCE = 0.04
 
 
 def render_chat(messages, thinking=False):
@@ -78,16 +82,27 @@ class Request:
     presence_penalty: float
     seed: int | None
 
+    @property
+    def adapter(self):
+        return self.model.partition(":")[2]
+
+    @property
+    def thinking(self):
+        return self.model.partition(":")[0] == THINKING
+
 
 class UnknownModel(ValueError):
     pass
 
 
-def parse_request(body):
+def parse_request(body, adapters=()):
     if not isinstance(body, dict):
         raise ValueError("Expected a JSON object")  # noqa: TRY004
     model = body.get("model")
-    if not isinstance(model, str) or model not in MODELS:
+    if not isinstance(model, str):
+        raise UnknownModel("Unknown model")
+    base, sep, adapter = model.partition(":")
+    if base not in MODELS or (sep and adapter not in adapters):
         raise UnknownModel("Unknown model")
     n, stream = body.get("n", 1), body.get("stream", False)
     if type(n) is not int or n != 1 or type(stream) is not bool:
@@ -105,12 +120,12 @@ def parse_request(body):
             raise ValueError(f"Invalid {name}")
         return float(value)
 
-    thinking = model == THINKING
+    thinking = base == THINKING
     prompt = render_chat(body.get("messages"), thinking)
     prompt.encode("utf-8")  # Reject lone JSON surrogates before calling the tokenizer.
     return Request(
         model,
-        MODELS[model],
+        MODELS[base],
         prompt,
         min(limit, 8192 if thinking else 2048),
         stream,
@@ -121,26 +136,50 @@ def parse_request(body):
     )
 
 
+def adapter_spec(value):
+    name, sep, spec = value.partition("=")
+    if not sep or not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
+        raise argparse.ArgumentTypeError("Expected NAME=[s0:|s_offset:]PATH")
+    kind, colon, path = spec.partition(":")
+    if not colon:
+        kind, path = "s_offset", spec
+    if kind not in ("s0", "s_offset") or not path:
+        raise argparse.ArgumentTypeError("Expected s0:PATH or s_offset:PATH")
+    return name, kind, Path(path)
+
+
 class Dory:
     """Construct and use only under the shared Metal file lock."""
 
-    def __init__(self, s0_path=None):
+    def __init__(self, s0_path=None, s_offset_path=None, adapters=()):
         import mlx.core as mx
 
         mx.set_memory_limit(11 * 2**30)
+        from looplab.pointers import load_s0, load_s_offset
         from looplab.ptc import confirm, greedy
 
-        # Greedy checks every checkpoint digest, including the reviewed Python
-        # implementation, before loading. It separates the final vocabulary head.
-        self.engine = greedy.Greedy(ROOT / confirm.MODEL)
-        self.s0 = None
-        if s0_path is not None:
-            from looplab.pointers import load_s0
+        def load(kind, path):
+            if path is None:
+                return None
+            if kind == "s0":
+                sha, states = load_s0(path, require_original_fit=False)
+            else:
+                sha, states = load_s_offset(path)
+            arrays = {k: mx.array(v) for k, v in states.items()}
+            mx.eval(arrays)
+            logger.info("%s sha256=%s", kind, sha)
+            return arrays
 
-            sha, states = load_s0(s0_path, require_original_fit=False)
-            self.s0 = {k: mx.array(v) for k, v in states.items()}
-            mx.eval(self.s0)
-            logger.info("S0 sha256=%s", sha)
+        self.default = (load("s0", s0_path), load("s_offset", s_offset_path))
+        self.adapters = {}
+        for name, kind, path in adapters:
+            if name in self.adapters:
+                raise ValueError(f"Duplicate adapter name: {name}")
+            data = load(kind, path)
+            self.adapters[name] = (data, None) if kind == "s0" else (None, data)
+
+        # Greedy verifies the pinned weights and model code before loading.
+        self.engine = greedy.Greedy(ROOT / confirm.MODEL)
         logger.info(
             "revision=%s load_peak_bytes=%d",
             confirm.SPEC["revision"],
@@ -150,69 +189,28 @@ class Dory:
     def encode(self, prompt):
         return self.engine.encode(prompt)
 
-    def generate(self, request, tokens, disconnected):
-        """Yield one delta per sampled token, including empty deltas and EOS."""
+    def generate_batch(self, lanes, tokens):
         import mlx.core as mx
-        from mlx_lm.sample_utils import apply_top_p
-        from tokenizers.decoders import DecodeStream
 
+        from looplab.mac_decode import decode
+        from looplab.mac_offset import readout_offsets
+
+        request = lanes[0].request
+        s0, offsets = (
+            self.adapters[request.adapter] if request.adapter else self.default
+        )
         mx.reset_peak_memory()
-        engine = self.engine
-        net = engine.net
-        net.set_loops(request.k)
-        cache = net.make_cache()
-        if self.s0 is not None:
-            from looplab.pointers import seed_s0
-
-            seed_s0(net, cache, self.s0, 1, broadcast_to=mx.broadcast_to)
-        if request.seed is not None:
-            mx.random.seed(request.seed % 2**64)
-
-        decoder = DecodeStream(skip_special_tokens=False)
-        # Match the lab's thinking evaluations. Only publish the final answer.
-        thinking = request.model == THINKING
-        end_think = engine.tok.token_to_id("</think>") if thinking else None
-        seen = set()
-        chunk = 512
+        start = time.monotonic()
         try:
-            for i in range(0, len(tokens), chunk):
-                if disconnected():
-                    return
-                hidden = net(mx.array([tokens[i : i + chunk]]), cache=cache)
-                if i + chunk < len(tokens):
-                    mx.eval([slot.state for slot in cache])
-            for step in range(request.max_tokens):
-                logits = engine.head(hidden[:, -1])
-                if seen:
-                    logits = logits.astype(mx.float32)
-                    logits[:, mx.array(list(seen))] -= request.presence_penalty
-                if request.temperature == 0 or request.top_p == 0:
-                    ids = mx.argmax(logits, axis=-1)
-                else:
-                    scaled = logits.astype(mx.float32) / request.temperature
-                    if request.top_p < 1:
-                        logp = scaled - mx.logsumexp(scaled, axis=-1, keepdims=True)
-                        scaled = apply_top_p(logp, request.top_p)
-                    ids = mx.random.categorical(scaled, axis=-1)
-                token = ids.item()
-                if token in engine.eos:
-                    yield None
-                    return
-                if request.presence_penalty > 0:
-                    seen.add(token)
-                if thinking:
-                    thinking = token != end_think
-                    yield ""
-                else:
-                    yield decoder.step(engine.tok, token) or ""
-                # The HTTP handler checks the socket before resuming us.
-                if step + 1 < request.max_tokens:
-                    hidden = net(ids[:, None], cache=cache)
+            with readout_offsets(self.engine.net, offsets):
+                decode(self.engine, lanes, tokens, s0)
         finally:
             logger.info(
-                "model=%s seed=%s peak_bytes=%d",
+                "model=%s seeds=%s batch_size=%d wall_ms=%d peak_bytes=%d",
                 request.model,
-                request.seed,
+                ",".join(str(lane.request.seed) for lane in lanes),
+                len(lanes),
+                round((time.monotonic() - start) * 1000),
                 mx.get_peak_memory(),
             )
 
@@ -224,23 +222,127 @@ def loopback(host):
     return address
 
 
+class Lane:
+    """One HTTP response. Only the handler writes to the socket."""
+
+    def __init__(self, request, probe):
+        self.request = request
+        self.probe = probe
+        self.closed = threading.Event()
+        self.events = queue.SimpleQueue()
+        self.arrival = time.monotonic()
+
+    def disconnected(self):
+        return self.closed.is_set() or self.probe()
+
+    def emit(self, delta):
+        self.events.put(delta)
+
+    def receive(self):
+        while not self.disconnected():
+            try:
+                return self.events.get(timeout=0.1)
+            except queue.Empty:
+                continue
+        raise ConnectionAbortedError
+
+
 class ChatServer(ThreadingHTTPServer):
-    # Join all request threads before releasing the Metal lock.
+    # Join all request threads and the sole MLX worker before unlocking Metal.
     daemon_threads = False
 
-    def __init__(self, host, port, backend):
+    def __init__(self, host, port, backend, adapters=()):
         address = loopback(host)
         self.address_family = (
             socket.AF_INET6 if address.version == 6 else socket.AF_INET
         )
         self.backend = backend
-        self.generation = threading.Lock()
+        self.adapters = tuple(adapters)
         self.stopping = threading.Event()
+        self.ready = threading.Condition()
+        self.pending = []
         super().__init__((str(address), port), Handler)
+        self.worker = threading.Thread(target=self._work, name="dory")
+        self.worker.start()
 
     def server_close(self):
         self.stopping.set()
+        with self.ready:
+            self.ready.notify_all()
         super().server_close()
+        if hasattr(self, "worker"):
+            self.worker.join()
+
+    def submit(self, lane):
+        with self.ready:
+            self.pending.append(lane)
+            self.ready.notify()
+
+    def _group(self):
+        with self.ready:
+            while not self.stopping.is_set():
+                if not self.pending:
+                    self.ready.wait()
+                    continue
+                first = self.pending[0]
+                req = first.request
+                # The full model ID includes the adapter name.
+                group = [
+                    lane
+                    for lane in self.pending
+                    if lane.arrival <= first.arrival + COALESCE
+                    and lane.request.model == req.model
+                    and lane.request.prompt == req.prompt
+                ][:MAX_BATCH]
+                remaining = first.arrival + COALESCE - time.monotonic()
+                if remaining > 0 and len(group) < MAX_BATCH:
+                    self.ready.wait(remaining)
+                    continue
+                for lane in group:
+                    self.pending.remove(lane)
+                return group
+        return []
+
+    def _work(self):
+        while not self.stopping.is_set():
+            self._serve_group(self._group())
+
+    def _serve_group(self, group):
+        try:
+            self._dispatch([lane for lane in group if not lane.disconnected()])
+        except Exception:
+            logger.exception("Generation failed")
+            for lane in group:
+                lane.emit(RuntimeError("Generation failed"))
+        finally:
+            # Wake any reader waiting on a canceled or incomplete stream.
+            for lane in group:
+                lane.emit(None)
+
+    def _dispatch(self, lanes):
+        if not lanes:
+            return
+        tokens = self.backend.encode(lanes[0].request.prompt)
+        valid = []
+        for lane in lanes:
+            if len(tokens) + lane.request.max_tokens > CONTEXT:
+                lane.emit(
+                    ValueError(f"Prompt and generation must fit in {CONTEXT} tokens")
+                )
+            else:
+                valid.append(lane)
+
+        # Bound total KV capacity by the existing single-request envelope.
+        # Long requests still work by splitting a group into smaller batches.
+        while valid:
+            length = len(tokens) + max(lane.request.max_tokens for lane in valid)
+            width = CONTEXT // ((length + 255) // 256 * 256)
+            batch = [lane for lane in valid[:width] if not lane.disconnected()]
+            valid = valid[width:]
+            if batch:
+                for lane in batch:
+                    lane.emit(len(tokens))
+                self.backend.generate_batch(batch, tokens)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -263,9 +365,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/health":
             self._json({"status": "ok", "model": "dory-k4", "k": 4})
         elif self.path == "/v1/models":
+            names = list(MODELS)
+            for adapter in self.server.adapters:
+                names.extend(f"{base}:{adapter}" for base in MODELS)
             models = [
                 {"id": name, "object": "model", "owned_by": "local", "created": 0}
-                for name in MODELS
+                for name in names
             ]
             self._json({"object": "list", "data": models})
         else:
@@ -273,7 +378,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _disconnected(self):
         # JSON responses write nothing until the last token. Check for FIN/RST
-        # even while waiting for the lock or suppressing thinking tokens.
+        # even while waiting for the worker or suppressing thinking tokens.
         if self.server.stopping.is_set():
             return True
         conn = self.connection
@@ -281,7 +386,7 @@ class Handler(BaseHTTPRequestHandler):
             return bool(select.select([conn], [], [], 0)[0]) and not conn.recv(
                 1, socket.MSG_PEEK
             )
-        except OSError:
+        except (OSError, ValueError):
             return True
 
     def do_POST(self):
@@ -291,29 +396,30 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
             if not 0 < size <= 2**20:
                 return self._error("Expected a JSON body up to 1 MiB")
-            request = parse_request(json.loads(self.rfile.read(size)))
+            request = parse_request(
+                json.loads(self.rfile.read(size)), self.server.adapters
+            )
         except UnknownModel as exc:
             return self._error(str(exc), 404)
         except (ValueError, RecursionError) as exc:
             return self._error(str(exc))
 
-        while not self.server.generation.acquire(timeout=0.1):
-            if self._disconnected():
-                return
+        lane = Lane(request, self._disconnected)
+        self.server.submit(lane)
         try:
-            if not self._disconnected():
-                self._complete(request)
+            self._complete(lane)
         except (ConnectionError, TimeoutError):
-            # A winning sibling can cancel a lane between poll and write.
             return
         finally:
-            self.server.generation.release()
+            lane.closed.set()
 
-    def _complete(self, request):
-        backend = self.server.backend
-        tokens = backend.encode(request.prompt)
-        if len(tokens) + request.max_tokens > CONTEXT:
-            return self._error(f"Prompt and generation must fit in {CONTEXT} tokens")
+    def _complete(self, lane):
+        request = lane.request
+        prompt_count = lane.receive()
+        if isinstance(prompt_count, ValueError):
+            return self._error(str(prompt_count))
+        if isinstance(prompt_count, RuntimeError):
+            return self._error(str(prompt_count), 500)
         meta = {
             "id": "chatcmpl-" + uuid.uuid4().hex,
             "created": int(time.time()),
@@ -338,29 +444,26 @@ class Handler(BaseHTTPRequestHandler):
 
         text = []
         reason = "length"
-        steps = backend.generate(request, tokens, self._disconnected)
-        try:
-            for count in range(1, request.max_tokens + 1):
-                if self._disconnected():
-                    return
-                delta = next(steps, None)
-                if delta is None:
-                    reason = "stop"
-                    break
+        for count in range(1, request.max_tokens + 1):
+            delta = lane.receive()
+            if isinstance(delta, RuntimeError):
                 if request.stream:
-                    if delta:
-                        chunk({"content": delta})
-                else:
-                    text.append(delta)
-        finally:
-            if hasattr(steps, "close"):
-                steps.close()
+                    return  # Close without sending a successful [DONE] frame.
+                return self._error(str(delta), 500)
+            if delta is None:
+                reason = "stop"
+                break
+            if request.stream:
+                if delta:
+                    chunk({"content": delta})
+            else:
+                text.append(delta)
         if self._disconnected():
             return
         usage = {
-            "prompt_tokens": len(tokens),
+            "prompt_tokens": prompt_count,
             "completion_tokens": count,
-            "total_tokens": len(tokens) + count,
+            "total_tokens": prompt_count + count,
         }
         if request.stream:
             chunk({}, reason)
@@ -383,16 +486,29 @@ def main():
         type=Path,
         help="S0 .safetensors (checks adjacent JSON digest if present)",
     )
+    parser.add_argument(
+        "--s-offset-path",
+        type=Path,
+        help="Stage B1 readout O .safetensors (optional adjacent JSON digest)",
+    )
+    parser.add_argument(
+        "--adapters",
+        action="append",
+        type=adapter_spec,
+        default=[],
+        metavar="NAME=[s0:|s_offset:]PATH",
+        help="Repeat for named models, e.g. dory-k4:o_kl. Defaults to s_offset. "
+        "Named adapters replace both default paths.",
+    )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
-        with (
-            greedy.exclusive(ROOT / confirm.LOCK),
-            ChatServer(args.host, args.port, Dory(args.s0_path)) as server,
-        ):
-            logger.info("Listening on %s", server.server_address)
-            server.serve_forever()
+        with greedy.exclusive(ROOT / confirm.LOCK):
+            backend = Dory(args.s0_path, args.s_offset_path, args.adapters)
+            with ChatServer(args.host, args.port, backend, backend.adapters) as server:
+                logger.info("Listening on %s", server.server_address)
+                server.serve_forever()
     except KeyboardInterrupt:
         logger.info("Stopped")
 

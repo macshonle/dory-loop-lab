@@ -324,21 +324,38 @@ def load_s0(path, *, require_original_fit=True):
 
     Both paths validate the tensors and any supplied digest against the same bytes.
     """
+    return _load_gdp(path, "S0", require_original_fit)
+
+
+def load_s_offset(path):
+    """Accept a Stage B1 offsets state dict or a site-keyed serving export."""
+    return _load_gdp(path, "O", False)
+
+
+def _load_gdp(path, kind, require_original_fit):
     from safetensors.numpy import load
 
     path = Path(path)
     if path.suffix != ".safetensors":
-        raise ValueError("Expected an S0 .safetensors checkpoint")
+        raise ValueError(f"Expected {kind} .safetensors checkpoint")
     raw = path.read_bytes()
     sha = hashlib.sha256(raw).hexdigest()
     sidecar = path.with_suffix(".json")
     if require_original_fit or sidecar.exists():
         meta = json.loads(sidecar.read_bytes())
+        if not isinstance(meta, dict):
+            raise ValueError(f"Invalid {kind} metadata")
         if require_original_fit and meta.get("signature") != S0_SIGNATURE:
             raise ValueError("Incompatible S0 fit signature")
-        if meta.get("sha") != sha:
-            raise ValueError("S0 checkpoint hash mismatch")
+        digests = [meta[k] for k in ("sha", "sha256") if k in meta]
+        if not digests or any(value != sha for value in digests):
+            raise ValueError(f"{kind} checkpoint hash mismatch")
     states = load(raw)
+    if kind == "O":
+        for prefix in ("offsets.", ""):
+            if set(states) == {f"{prefix}{i}" for i in S0_SITES}:
+                states = {f"p{i}": states[f"{prefix}{i}"] for i in S0_SITES}
+                break
     if (
         set(states) != {f"p{i}" for i in S0_SITES}
         or sum(x.size for x in states.values()) != S0_SIGNATURE["count"]
@@ -347,7 +364,7 @@ def load_s0(path, *, require_original_fit=True):
             for x in states.values()
         )
     ):
-        raise ValueError("Invalid S0 tensors")
+        raise ValueError(f"Invalid {kind} tensors")
     return sha, states
 
 
